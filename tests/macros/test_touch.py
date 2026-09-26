@@ -160,6 +160,7 @@ def test_touch_home_macro_moves(
 ):
     macro = TouchHomeMacro(probe, toolhead, home_position=(10, 10), lift_speed=5, travel_speed=50, random_radius=0)
     probe.perform_probe = mocker.Mock(return_value=0.1)
+    _ = mocker.patch.object(probe, "approach_height", 1.5, create=True)
     toolhead.get_position = mocker.Mock(return_value=Position(0, 0, 2))
     move_spy = mocker.spy(toolhead, "move")
     home_end = mocker.patch.object(toolhead, "z_home_end", wraps=toolhead.z_home_end)
@@ -172,6 +173,7 @@ def test_touch_home_macro_moves(
     assert move_spy.mock_calls == [
         mocker.call(z=4, speed=mocker.ANY),
         mocker.call(x=10, y=10, speed=mocker.ANY),
+        mocker.call(z=1.5, speed=5),
     ]
 
 
@@ -204,7 +206,6 @@ def test_unhomed_touch_home_macro(
     toolhead: Toolhead,
     params: MacroParams,
 ):
-    toolhead.is_homed = lambda axis: axis != "z"
     max_offset = 10
     height = toolhead.get_axis_limits("z")[1] - max_offset
     trigger = 0.1
@@ -216,10 +217,17 @@ def test_unhomed_touch_home_macro(
     probe.perform_probe = mocker.Mock(return_value=trigger)
     toolhead.get_position = mocker.Mock(return_value=Position(0, 0, height))
     set_z_position_spy = mocker.spy(toolhead, "set_z_position")
+    move_spy = mocker.spy(toolhead, "move")
+    # Setting the forced Z position temporarily makes Z report as homed.
+    toolhead.is_homed = lambda axis: axis != "z" or set_z_position_spy.called
 
     macro.run(params)
 
     assert set_z_position_spy.mock_calls == [mocker.call(z=height), mocker.call(expected)]
+    assert move_spy.mock_calls == [
+        mocker.call(z=height + 2, speed=5),
+        mocker.call(x=10, y=10, speed=50),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -244,6 +252,7 @@ def test_random_radius_uniform_distribution(
     """Test that random positions are generated correctly with square root method."""
     macro = TouchHomeMacro(probe, toolhead, home_position=(50, 50), lift_speed=5, travel_speed=50, random_radius=10.0)
     probe.perform_probe = mocker.Mock(return_value=0.1)
+    _ = mocker.patch.object(probe, "approach_height", 1.5, create=True)
     toolhead.get_position = mocker.Mock(return_value=Position(0, 0, 2))
     move_spy = mocker.spy(toolhead, "move")
 
@@ -253,4 +262,5 @@ def test_random_radius_uniform_distribution(
     assert move_spy.mock_calls == [
         mocker.call(z=4, speed=mocker.ANY),
         mocker.call(x=expected_x, y=expected_y, speed=mocker.ANY),
+        mocker.call(z=1.5, speed=5),
     ]

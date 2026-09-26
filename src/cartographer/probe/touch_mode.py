@@ -233,6 +233,11 @@ class TouchMode(TouchModelSelectorMixin, ProbeMode, Endstop):
             "last_z_result": round(self.last_z_result, 6) if self.last_z_result is not None else None,
         }
 
+    @property
+    def approach_height(self) -> float:
+        """Height each touch starts from: touches below it lift back up to it first."""
+        return self._config.retract_distance
+
     @override
     def perform_probe(self, max_samples: int | None = None, *, gcmd: MacroParams) -> float:
         if not self._toolhead.is_homed("z"):
