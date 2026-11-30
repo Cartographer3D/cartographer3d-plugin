@@ -9,6 +9,12 @@ The official Cartographer3D plugin.
 
 Documentation can be found at [https://docs.cartographer3d.com/](https://docs.cartographer3d.com/)
 
+## Bed mesh profile saving
+
+Use `BED_MESH_CALIBRATE METHOD=scan SAVE=0` to apply a mesh without saving its profile or adding a pending
+`SAVE_CONFIG` change. `SAVE` accepts `0` or `1` and defaults to `1`, preserving automatic profile saving.
+`PROFILE` still names the active mesh with `SAVE=0`. Adaptive scan meshes continue to skip profile saving.
+
 ## Kalico multiple probes
 
 Support is capability-based: Kalico with the central probe registry from
