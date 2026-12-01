@@ -171,6 +171,7 @@ class BedMeshScanAllParams:
         min=0,
     )
     profile: str = param("Mesh profile name", default="default")
+    save: int = param("Save the mesh profile for SAVE_CONFIG (0 or 1)", default=1, min=0, max=1)
     direction: MeshDirection = param("Primary scan direction", default=config_ref(ScanConfig, "mesh_direction"))
     path: MeshPath = param("Scan path pattern", default=config_ref(ScanConfig, "mesh_path"))
     speed: float = param("Scan speed", default=config_ref(BedMeshConfig, "speed"), min=50)
@@ -193,6 +194,7 @@ class MeshScanParams:
     adaptive: bool
     adaptive_margin: float
     profile: str | None
+    save_profile: bool
     path_generator: PathGenerator
 
     @classmethod
@@ -236,6 +238,7 @@ class MeshScanParams:
             adaptive=adaptive,
             adaptive_margin=adaptive_margin,
             profile=profile,
+            save_profile=bool(params.get_int("SAVE", default=1, minval=0, maxval=1)),
             path_generator=path_generator,
         )
 
@@ -297,7 +300,7 @@ class BedMeshCalibrateMacro(Macro, SupportsFallbackMacro):
         positions = self._apply_zero_reference_height(positions, scan_params, grid)
 
         # Apply mesh to adapter
-        self.adapter.apply_mesh(positions, scan_params.profile)
+        self.adapter.apply_mesh(positions, scan_params.profile, save_profile=scan_params.save_profile)
 
     def _apply_zero_reference_height(
         self, positions: list[Position], params: MeshScanParams, grid: MeshGrid
