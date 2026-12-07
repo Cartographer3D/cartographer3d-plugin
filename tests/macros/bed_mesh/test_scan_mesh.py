@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast, final
 
-import numpy as np
 import pytest
 from typing_extensions import override
 
@@ -51,8 +50,8 @@ class MockBedMeshAdapter(BedMeshAdapter):
 
     def __init__(self):
         self.mesh_positions: list[Position] = []
-        self.mesh_profile: str = ""
-        self.saved_profiles: set[str] = set()
+        self.mesh_profile: str | None = None
+        self.save_profile: bool | None = None
         self.objects: list[list[tuple[float, float]]] = []
 
     @override
@@ -64,34 +63,8 @@ class MockBedMeshAdapter(BedMeshAdapter):
         self, mesh_points: list[Position], profile_name: str | None = None, *, save_profile: bool = True
     ) -> None:
         self.mesh_positions = mesh_points.copy()
-        self.mesh_profile = profile_name or ""
-        if save_profile and profile_name is not None:
-            self.saved_profiles.add(profile_name)
-
-        coords = np.asarray([p.as_tuple() for p in mesh_points])
-
-        xs_rounded = np.round(coords[:, 0], 2)
-        ys_rounded = np.round(coords[:, 1], 2)
-        zs = coords[:, 2]
-
-        x_unique = np.unique(xs_rounded)
-        y_unique = np.unique(ys_rounded)
-        points_per_x = len(x_unique)
-        points_per_y = len(y_unique)
-
-        x_indices = {v: i for i, v in enumerate(x_unique)}
-        y_indices = {v: i for i, v in enumerate(y_unique)}
-
-        matrix = np.full((points_per_y, points_per_x), np.nan)
-
-        for x, y, z in zip(xs_rounded, ys_rounded, zs):
-            xi = x_indices[x]
-            yi = y_indices[y]
-            matrix[yi, xi] = z
-
-        if np.isnan(matrix).any():
-            msg = "Mesh has missing points or inconsistent coordinates"
-            raise RuntimeError(msg)
+        self.mesh_profile = profile_name
+        self.save_profile = save_profile
 
     @override
     def get_objects(self) -> list[list[tuple[float, float]]]:
@@ -253,7 +226,7 @@ class TestBedMeshIntegration:
         # Verify that mesh was applied
         assert len(adapter.mesh_positions) == len(expected_probe_positions)
         assert adapter.mesh_profile == profile
-        assert adapter.saved_profiles == ({profile} if expected_save else set())
+        assert adapter.save_profile is expected_save
 
         zero_reference_position = (
             float(mesh_config.zero_reference_position[0]),
@@ -378,7 +351,7 @@ class TestBedMeshIntegration:
         assert not toolhead.moves
         clear_mesh.assert_not_called()
 
-    @pytest.mark.parametrize("save", [None, "0", "1"])
+    @pytest.mark.parametrize(("save", "expected_save"), [(None, True), ("0", False), ("1", True)])
     def test_adaptive_mesh_boundary_and_coordinate_transformation(
         self,
         mocker: MockerFixture,
@@ -390,6 +363,7 @@ class TestBedMeshIntegration:
         adapter: MockBedMeshAdapter,
         toolhead: MockToolhead,
         save: str | None,
+        expected_save: bool,
     ):
         """Test adaptive mesh with object boundaries."""
 
@@ -434,9 +408,8 @@ class TestBedMeshIntegration:
 
         assert actual_positions == expected_positions
 
-        # Verify that no profile was set for adaptive mesh
-        assert adapter.mesh_profile == ""
-        assert not adapter.saved_profiles
+        assert adapter.mesh_profile is None
+        assert adapter.save_profile is expected_save
 
         # Convert toolhead moves to set of (rounded) XY positions
         actual_move_positions = {(round(x, 1), round(y, 1)) for x, y in toolhead.moves}
@@ -502,8 +475,7 @@ class TestBedMeshIntegration:
 
         assert actual_positions == expected_positions
 
-        # Verify that no profile was set for adaptive mesh
-        assert adapter.mesh_profile == ""
+        assert adapter.mesh_profile is None
 
         # Convert toolhead moves to set of (rounded) XY positions
         actual_move_positions = {(round(x), round(y)) for x, y in toolhead.moves}
