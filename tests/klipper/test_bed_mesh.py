@@ -40,7 +40,7 @@ def test_apply_mesh_controls_saving_without_changing_active_mesh(
 def test_apply_mesh_rejects_missing_grid_point(mocker: MockerFixture) -> None:
     config = Mock()
     firmware_mesh = config.get_printer.return_value.load_object.return_value
-    mocker.patch("cartographer.adapters.klipper.bed_mesh.bed_mesh.ZMesh")
+    _ = mocker.patch("cartographer.adapters.klipper.bed_mesh.bed_mesh.ZMesh")
     adapter = KlipperBedMesh(config)
     points = [
         Position(x=10.0, y=10.0, z=0.2),
