@@ -90,35 +90,6 @@ class TestMeshGrid:
         assert grid.contains_point((-1.0, 5.0)) is False
         assert grid.contains_point((5.0, 11.0)) is False
 
-    def test_point_to_grid_index(self):
-        """Test point to grid index conversion."""
-        grid = MeshGrid((0.0, 0.0), (10.0, 10.0), 3, 3)
-
-        assert grid.point_to_grid_index((0.0, 0.0)) == (0, 0)
-        assert grid.point_to_grid_index((5.0, 5.0)) == (1, 1)
-        assert grid.point_to_grid_index((10.0, 10.0)) == (2, 2)
-        assert grid.point_to_grid_index((2.6, 7.6)) == (2, 1)  # Rounded
-
-    def test_grid_index_to_point(self):
-        """Test grid index to point conversion."""
-        grid = MeshGrid((0.0, 0.0), (10.0, 10.0), 3, 3)
-
-        assert grid.grid_index_to_point(0, 0) == (0.0, 0.0)
-        assert grid.grid_index_to_point(1, 1) == (5.0, 5.0)
-        assert grid.grid_index_to_point(2, 2) == (10.0, 10.0)
-
-    def test_is_valid_index(self):
-        """Test grid index validation."""
-        grid = MeshGrid((0.0, 0.0), (10.0, 10.0), 3, 3)
-
-        assert grid.is_valid_index(0, 0) is True
-        assert grid.is_valid_index(2, 2) is True
-        assert grid.is_valid_index(1, 1) is True
-        assert grid.is_valid_index(-1, 0) is False
-        assert grid.is_valid_index(0, -1) is False
-        assert grid.is_valid_index(3, 0) is False
-        assert grid.is_valid_index(0, 3) is False
-
 
 def mock_sample(position: Position | None):
     return Sample(0, 0, position, 0, 0)

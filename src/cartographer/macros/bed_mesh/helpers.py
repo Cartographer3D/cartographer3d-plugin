@@ -80,23 +80,6 @@ class MeshGrid(Region):
         """Generate all grid points in y-major order."""
         return [(float(x), float(y)) for x in self.x_coords for y in self.y_coords]
 
-    def point_to_grid_index(self, point: Point) -> tuple[int, int]:
-        """Convert a point to grid indices (j, i) where j=row, i=col."""
-        x, y = point
-        i = round((x - self.min_point[0]) / self.x_step)
-        j = round((y - self.min_point[1]) / self.y_step)
-        return j, i
-
-    def grid_index_to_point(self, j: int, i: int) -> Point:
-        """Convert grid indices to a point."""
-        x = self.x_coords[i]
-        y = self.y_coords[j]
-        return (float(x), float(y))
-
-    def is_valid_index(self, j: int, i: int) -> bool:
-        """Check if grid indices are valid."""
-        return 0 <= i < self.x_resolution and 0 <= j < self.y_resolution
-
 
 @dataclass(frozen=True)
 class GridPointResult:
