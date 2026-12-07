@@ -96,8 +96,8 @@ def test_touch_accuracy_macro_output(
     i = -1
     measurements: list[float] = [50 + i * 10 for i in range(10)]
 
-    def mock_probe(max_samples: int | None = None, *, gcmd: MacroParams) -> float:
-        _ = max_samples
+    def mock_probe(max_samples: int | None = None, *, gcmd: MacroParams, speed: float | None = None) -> float:
+        _ = max_samples, speed
         assert gcmd is params
         nonlocal i
         i += 1
@@ -131,8 +131,8 @@ def test_touch_accuracy_macro_sample_count(
     i = -1
     measurements: list[float] = [50 + i * 10 for i in range(10)]
 
-    def mock_probe(max_samples: int | None = None, *, gcmd: MacroParams) -> float:
-        _ = max_samples
+    def mock_probe(max_samples: int | None = None, *, gcmd: MacroParams, speed: float | None = None) -> float:
+        _ = max_samples, speed
         assert gcmd is params
         nonlocal i
         i += 1

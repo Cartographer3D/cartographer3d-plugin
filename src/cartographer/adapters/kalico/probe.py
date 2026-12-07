@@ -68,7 +68,7 @@ class KalicoCartographerProbe:
     def run_probe(self, gcmd: GCodeCommand, *args: object, **kwargs: object) -> list[float]:
         del args, kwargs
         pos = self.toolhead.get_position()
-        trigger_pos = self.probe.perform_probe(gcmd=gcmd)
+        trigger_pos = self.probe.perform_probe(gcmd=gcmd, speed=gcmd.get_float("PROBE_SPEED", None, above=0.0))
         return [pos.x, pos.y, trigger_pos]
 
     def multi_probe_begin(self):

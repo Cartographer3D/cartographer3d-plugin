@@ -11,6 +11,7 @@ from cartographer.interfaces.printer import HomingState, Position, Sample, Toolh
 from tests.mocks.config import MockConfiguration, default_general_config
 
 if TYPE_CHECKING:
+    from pytest import LogCaptureFixture
     from pytest_mock import MockerFixture
 
     from cartographer.interfaces.printer import MacroParams
@@ -171,3 +172,42 @@ def test_probe_does_homing_move(mocker: MockerFixture, probe: Probe, toolhead: T
 
     assert toolhead.z_probing_move.call_args.kwargs["gcmd"] is params
     assert toolhead.z_probing_move.mock_calls == [mocker.call(probe.scan, speed=mocker.ANY, gcmd=params)]
+
+
+def test_probe_uses_given_speed_over_config(
+    mocker: MockerFixture, toolhead: Toolhead, probe: Probe, params: MacroParams
+) -> None:
+    probe.scan.measure_distance = mocker.Mock(side_effect=[10.0, 2.0])
+    toolhead.z_probing_move = mocker.Mock(return_value=2.0)
+
+    _ = probe.scan.perform_probe(gcmd=params, speed=20)
+
+    toolhead.z_probing_move.assert_called_once_with(probe.scan, speed=20, gcmd=params)
+
+
+def test_probe_speed_is_capped_to_stop_above_bed(
+    mocker: MockerFixture, toolhead: Toolhead, probe: Probe, params: MacroParams
+) -> None:
+    from cartographer.probe.scan_mode import max_safe_probe_speed
+
+    probe.scan.measure_distance = mocker.Mock(side_effect=[10.0, 2.0])
+    toolhead.z_probing_move = mocker.Mock(return_value=2.0)
+
+    _ = probe.scan.perform_probe(gcmd=params, speed=500)
+
+    cap = max_safe_probe_speed(probe.scan.probe_height)
+    assert 20 < cap < 50  # 2 mm trigger: ~33 mm/s
+    toolhead.z_probing_move.assert_called_once_with(probe.scan, speed=cap, gcmd=params)
+
+
+def test_probe_caps_upward_move_and_warns(
+    mocker: MockerFixture, caplog: LogCaptureFixture, toolhead: Toolhead, probe: Probe, params: MacroParams
+) -> None:
+    probe.scan.measure_distance = mocker.Mock(side_effect=[1.0, 2.0])
+    toolhead.get_position = mocker.Mock(return_value=Position(0, 0, 1))
+    move_spy = mocker.spy(toolhead, "move")
+
+    _ = probe.scan.perform_probe(gcmd=params, speed=500)
+
+    move_spy.assert_called_once_with(z=probe.scan.probe_height, speed=1.0 / 0.030)
+    assert "Scan probe speed 500.0 mm/s capped to 33.3 mm/s" in caplog.text
