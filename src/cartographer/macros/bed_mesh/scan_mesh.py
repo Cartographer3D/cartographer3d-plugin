@@ -190,8 +190,6 @@ class MeshScanParams:
     speed: float
     height: float
     runs: int
-    adaptive: bool
-    adaptive_margin: float
     profile: str | None
     save_profile: bool
     path_generator: PathGenerator
@@ -234,8 +232,6 @@ class MeshScanParams:
             speed=params.get_float("SPEED", default=config.speed, minval=50),
             height=params.get_float("HEIGHT", default=config.height, minval=0.5, maxval=5),
             runs=params.get_int("RUNS", default=config.runs, minval=1),
-            adaptive=adaptive,
-            adaptive_margin=adaptive_margin,
             profile=profile,
             save_profile=bool(params.get_int("SAVE", default=1, minval=0, maxval=1)),
             path_generator=path_generator,
