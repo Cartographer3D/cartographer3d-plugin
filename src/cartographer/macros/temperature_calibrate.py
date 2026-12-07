@@ -16,7 +16,7 @@ from cartographer.lib.log import log_duration
 from cartographer.macros.fields import param, parse
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
     from cartographer.interfaces.configuration import Configuration
     from cartographer.interfaces.multiprocessing import Scheduler, TaskExecutor
@@ -34,10 +34,43 @@ MAX_PHASE_TIME = 5400.0  #  Abort after 90 minutes for any single phase
 # phase that Klipper's garbage collection blocked the reactor for 0.38 s and the main
 # MCU shut down with "Timer too close".
 SAMPLE_INTERVAL = 0.1
+# Interleaved mode: samples within this long after a move are dropped (coil settling).
+SETTLE_TIME = 0.2
 
 
 class TemperatureStallError(RuntimeError):
     """Raised when temperature stops making progress toward the target."""
+
+
+class _HeatProgress:
+    """Stall and timeout guard for the interleaved ramp, with the same limits as a phase."""
+
+    def __init__(self) -> None:
+        self._start: float = time.monotonic()
+        self._best: float | None = None
+        self._last_progress: float = self._start
+        self._last_log: float = 0.0
+
+    def update(self, temperature: float | None, target: float) -> None:
+        now = time.monotonic()
+        if temperature is None:
+            if now - self._last_progress >= STALL_ABORT_TIME or now - self._start >= MAX_PHASE_TIME:
+                msg = f"No coil temperature readings during interleaved heating (target {target:.0f}°C)"
+                raise TemperatureStallError(msg)
+            return
+
+        if self._best is None or temperature > self._best:
+            self._best = temperature
+            self._last_progress = now
+        if now - self._last_log >= PROGRESS_LOG_INTERVAL:
+            logger.info("Temperature: %.1f°C (heat to %.0f°C, interleaved)", temperature, target)
+            self._last_log = now
+        if now - self._last_progress >= STALL_ABORT_TIME:
+            msg = f"Coil temperature stalled at {temperature:.1f}°C (target {target:.0f}°C)"
+            raise TemperatureStallError(msg)
+        if now - self._start >= MAX_PHASE_TIME:
+            msg = f"Interleaved heating exceeded {MAX_PHASE_TIME / 60:.0f} minutes at {temperature:.1f}°C"
+            raise TemperatureStallError(msg)
 
 
 def _write_samples(samples: list[Sample], label: str) -> list[str]:
@@ -61,6 +94,12 @@ class TemperatureCalibrateParams:
     max_temp: int = param("Maximum coil temperature", default=60, min=60, max=90)
     bed_temp: int = param("Bed temperature target", default=90, min=90, max=120)
     z_speed: int = param("Z movement speed", default=5, min=1)
+    interleave: bool = param(
+        "Cycle through all heights during ONE heating ramp instead of cooling and reheating"
+        " once per height (0). Several times faster, and every height sees the same thermal state.",
+        default=True,
+    )
+    dwell: float = param("Seconds at each height per cycle when interleaving", default=3.0, min=0.5)
 
 
 @final
@@ -122,22 +161,25 @@ class TemperatureCalibrateMacro(Macro):
         csv_files: list[str] = []
 
         with self._calibration_stream(params):
-            for phase, height in enumerate(heights, 1):
-                logger.info("Starting Phase %d of %d (height=%.1fmm)", phase, len(heights), height)
-                cool_samples: list[Sample] = []
-                samples: list[Sample] = []
-                # Written even if the phase aborts, so hours of data are never lost with it.
-                try:
-                    self._cool_down_phase(cooling_height, p.min_temp, p.z_speed, cool_samples, gcmd=params)
-                    self._heat_up_phase(height, p.bed_temp, p.min_temp, p.max_temp, p.z_speed, samples, gcmd=params)
-                except Exception:
-                    self._try_turn_off_bed(params)
-                    raise
-                finally:
-                    csv_files += _write_samples(cool_samples, f"temp_calib_cool_before_h{height}mm")
-                    csv_files += _write_samples(samples, f"temp_calib_h{height}mm")
-                data_per_height[height] = samples
-                logger.info("Phase %d complete: collected %d samples", phase, len(samples))
+            if p.interleave:
+                data_per_height = self._run_interleaved(heights, cooling_height, p, csv_files, gcmd=params)
+            else:
+                for phase, height in enumerate(heights, 1):
+                    logger.info("Starting Phase %d of %d (height=%.1fmm)", phase, len(heights), height)
+                    cool_samples: list[Sample] = []
+                    samples: list[Sample] = []
+                    # Written even if the phase aborts, so hours of data are never lost with it.
+                    try:
+                        self._cool_down_phase(cooling_height, p.min_temp, p.z_speed, cool_samples, gcmd=params)
+                        self._heat_up_phase(height, p.bed_temp, p.min_temp, p.max_temp, p.z_speed, samples, gcmd=params)
+                    except Exception:
+                        self._try_turn_off_bed(params)
+                        raise
+                    finally:
+                        csv_files += _write_samples(cool_samples, f"temp_calib_cool_before_h{height}mm")
+                        csv_files += _write_samples(samples, f"temp_calib_h{height}mm")
+                    data_per_height[height] = samples
+                    logger.info("Phase %d complete: collected %d samples", phase, len(samples))
 
         self.toolhead.move(z=cooling_height, speed=p.z_speed)
 
@@ -180,6 +222,83 @@ class TemperatureCalibrateMacro(Macro):
             self.gcode.run_gcode("M140 S0", gcmd=gcmd)
         except Exception:
             logger.exception("Failed to turn off the calibration bed heater")
+
+    def _run_interleaved(
+        self,
+        heights: Sequence[float],
+        cooling_height: float,
+        p: TemperatureCalibrateParams,
+        csv_files: list[str],
+        *,
+        gcmd: MacroParams,
+    ) -> dict[float, list[Sample]]:
+        """One cooldown, then one heating ramp that cycles through every height."""
+        cool_samples: list[Sample] = []
+        per_height: dict[float, list[Sample]] = {h: [] for h in heights}
+        try:
+            self._cool_down_phase(cooling_height, p.min_temp, p.z_speed, cool_samples, gcmd=gcmd)
+            self._heat_up_interleaved(heights, p, per_height, gcmd=gcmd)
+        except Exception:
+            self._try_turn_off_bed(gcmd)
+            raise
+        finally:
+            csv_files += _write_samples(cool_samples, "temp_calib_cool_before")
+            for h in heights:
+                csv_files += _write_samples(per_height[h], f"temp_calib_h{h}mm")
+        for h in heights:
+            logger.info("Height %.1fmm: collected %d samples", h, len(per_height[h]))
+        return per_height
+
+    @log_duration("Interleaved heat up")
+    def _heat_up_interleaved(
+        self,
+        heights: Sequence[float],
+        p: TemperatureCalibrateParams,
+        per_height: dict[float, list[Sample]],
+        *,
+        gcmd: MacroParams,
+    ) -> None:
+        logger.info(
+            "Moving to z %.1f, then starting heaters: bed=%d°C, cycling heights %s", heights[0], p.bed_temp, heights
+        )
+        self.toolhead.move(z=heights[0], speed=p.z_speed)
+        self.toolhead.wait_moves()
+        # Heat only once at height (see _heat_up_phase).
+        self.gcode.run_gcode(f"M140 S{p.bed_temp}\nM106 S0", gcmd=gcmd)
+        self._wait_for_temperature(target_temp=p.min_temp - 1, cooling=False)
+
+        progress = _HeatProgress()
+        reached = False
+        while not reached:
+            for height in heights:
+                self.toolhead.move(z=height, speed=p.z_speed)
+                self.toolhead.wait_moves()
+                reached = self._dwell(per_height[height], p.dwell, p.max_temp, progress)
+                if reached:
+                    break
+
+    def _dwell(self, samples: list[Sample], seconds: float, target: float, progress: _HeatProgress) -> bool:
+        """Collect at the current height for up to `seconds`; True once the coil reaches `target`."""
+        next_time = self.toolhead.get_last_move_time() + SETTLE_TIME
+
+        def collect(sample: Sample) -> None:
+            nonlocal next_time
+            if sample.time >= next_time:
+                samples.append(sample)
+                next_time = sample.time + SAMPLE_INTERVAL
+
+        self.mcu.register_callback(collect)
+        try:
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                self.scheduler.sleep(SAMPLE_INTERVAL)
+                temperature = self._get_current_temperature()
+                progress.update(temperature, target)
+                if temperature is not None and temperature >= target:
+                    return True
+        finally:
+            self.mcu.unregister_callback(collect)
+        return False
 
     @log_duration("Cooldown phase")
     def _cool_down_phase(
