@@ -119,6 +119,8 @@ class SampleProcessor:
         self,
         samples: list[Sample],
         calculate_height: Callable[[Sample], float],
+        *,
+        position_offset: tuple[float, float] = (0.0, 0.0),
     ) -> list[GridPointResult]:
         """Assign samples to grid points and calculate median heights."""
         x_res = self.grid.x_resolution
@@ -126,7 +128,7 @@ class SampleProcessor:
         z_out: NDArray[np.float64] = np.full(y_res * x_res, np.nan, dtype=np.float64)
         c_out: NDArray[np.intp] = np.zeros(y_res * x_res, dtype=np.intp)
 
-        selected_samples, cell_ids = self._select_grid_samples(samples)
+        selected_samples, cell_ids = self._select_grid_samples(samples, position_offset=position_offset)
         if selected_samples:
             heights: NDArray[np.float64] = np.fromiter(
                 (calculate_height(sample) for sample in selected_samples),
@@ -165,15 +167,18 @@ class SampleProcessor:
             for i in range(x_res)
         ]
 
-    def _select_grid_samples(self, samples: list[Sample]) -> tuple[list[Sample], NDArray[np.intp]]:
+    def _select_grid_samples(
+        self, samples: list[Sample], *, position_offset: tuple[float, float]
+    ) -> tuple[list[Sample], NDArray[np.intp]]:
         """Filter samples to those within grid bounds and assignment radius, returning matching flat cell indices."""
         positioned_samples: list[Sample] = []
         coords: list[tuple[float, float]] = []
+        ox, oy = position_offset
         for sample in samples:
             pos = sample.position
             if pos is not None:
                 positioned_samples.append(sample)
-                coords.append((pos.x, pos.y))
+                coords.append((pos.x + ox, pos.y + oy))
 
         empty_cells: NDArray[np.intp] = np.empty(0, dtype=np.intp)
         if not positioned_samples:
