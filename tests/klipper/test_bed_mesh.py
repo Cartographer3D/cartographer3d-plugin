@@ -35,3 +35,21 @@ def test_apply_mesh_controls_saving_without_changing_active_mesh(
         firmware_mesh.save_profile.assert_called_once_with(profile_name)
     else:
         firmware_mesh.save_profile.assert_not_called()
+
+
+def test_apply_mesh_rejects_missing_grid_point(mocker: MockerFixture) -> None:
+    config = Mock()
+    firmware_mesh = config.get_printer.return_value.load_object.return_value
+    _ = mocker.patch("cartographer.adapters.klipper.bed_mesh.bed_mesh.ZMesh")
+    adapter = KlipperBedMesh(config)
+    points = [
+        Position(x=10.0, y=10.0, z=0.2),
+        Position(x=20.0, y=10.0, z=0.3),
+        Position(x=10.0, y=20.0, z=0.3),
+    ]
+
+    with pytest.raises(RuntimeError, match="Mesh has missing points or inconsistent coordinates"):
+        adapter.apply_mesh(points, "default", save_profile=True)
+
+    firmware_mesh.set_mesh.assert_not_called()
+    firmware_mesh.save_profile.assert_not_called()

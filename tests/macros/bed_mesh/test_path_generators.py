@@ -80,6 +80,13 @@ def test_path_generator_covers_all_points(generator: GeneratorFixture, grid_poin
         assert dist <= max_step, f"{gen_name} discontinuity {dist:.2f} on {grid_name}"
 
 
+def test_random_path_visits_all_coincident_points() -> None:
+    points: list[Point] = [(1.0, 2.0)] * 4
+    gen = RandomPathGenerator(main_direction="x")
+
+    assert list(gen.generate_path(points, (0, 100), (0, 100))) == [(1.0, 2.0)] * 4
+
+
 # ---------------------------------------------------------------------------
 # Corner-radius unit tests
 # ---------------------------------------------------------------------------

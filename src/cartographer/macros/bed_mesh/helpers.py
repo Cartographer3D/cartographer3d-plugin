@@ -80,23 +80,6 @@ class MeshGrid(Region):
         """Generate all grid points in y-major order."""
         return [(float(x), float(y)) for x in self.x_coords for y in self.y_coords]
 
-    def point_to_grid_index(self, point: Point) -> tuple[int, int]:
-        """Convert a point to grid indices (j, i) where j=row, i=col."""
-        x, y = point
-        i = round((x - self.min_point[0]) / self.x_step)
-        j = round((y - self.min_point[1]) / self.y_step)
-        return j, i
-
-    def grid_index_to_point(self, j: int, i: int) -> Point:
-        """Convert grid indices to a point."""
-        x = self.x_coords[i]
-        y = self.y_coords[j]
-        return (float(x), float(y))
-
-    def is_valid_index(self, j: int, i: int) -> bool:
-        """Check if grid indices are valid."""
-        return 0 <= i < self.x_resolution and 0 <= j < self.y_resolution
-
 
 @dataclass(frozen=True)
 class GridPointResult:
@@ -220,6 +203,21 @@ class SampleProcessor:
         return selected_samples, cell_ids
 
 
+def _positions_to_grid(
+    positions: list[Position],
+) -> tuple[NDArray[np.float_], NDArray[np.float_], NDArray[np.float_]]:
+    """Convert a complete rectangular grid of positions to sorted axes and y-major heights."""
+    arr: NDArray[np.float_] = np.asarray([(p.x, p.y, p.z) for p in positions])
+    xs = np.unique(arr[:, 0])
+    ys = np.unique(arr[:, 1])
+    sort_idx = np.lexsort((arr[:, 0], arr[:, 1]))
+    return xs, ys, arr[sort_idx, 2].reshape(len(ys), len(xs))
+
+
+def _grid_to_positions(xs: NDArray[np.float_], ys: NDArray[np.float_], z_grid: NDArray[np.float_]) -> list[Position]:
+    return [Position(x=float(x), y=float(y), z=float(z)) for y, row in zip(ys, z_grid) for x, z in zip(xs, row)]
+
+
 @final
 class CoordinateTransformer:
     """Handles coordinate transformations between different reference frames."""
@@ -251,18 +249,8 @@ class CoordinateTransformer:
         """Normalize positions to a zero reference point using bilinear interpolation."""
         if not positions:
             return []
-        # Convert to NumPy array (shape: (N, 3))
-        arr: NDArray[np.float_] = np.asarray([(p.x, p.y, p.z) for p in positions])
 
-        # Extract sorted unique coords
-        xs = np.unique(arr[:, 0])
-        ys = np.unique(arr[:, 1])
-
-        # Sort positions in matching y-major order and reshape z
-        # This works if positions form a complete rectangular grid
-        # and can be sorted by (y, x)
-        sort_idx = np.lexsort((arr[:, 0], arr[:, 1]))
-        z_grid = arr[sort_idx, 2].reshape(len(ys), len(xs))
+        xs, ys, z_grid = _positions_to_grid(positions)
 
         # Determine zero reference height
         if zero_height is not None:
@@ -276,11 +264,7 @@ class CoordinateTransformer:
         # Normalize
         z_grid -= z_ref
 
-        # Rebuild output in y-major order
-        normalized_positions = [
-            Position(x=float(x), y=float(y), z=float(z)) for y, row in zip(ys, z_grid) for x, z in zip(xs, row)
-        ]
-        return normalized_positions
+        return _grid_to_positions(xs, ys, z_grid)
 
     def _bilinear_interpolate(
         self,
@@ -326,15 +310,7 @@ class CoordinateTransformer:
         if not positions:
             return []
 
-        # Convert to array (N,3)
-        arr: NDArray[np.float_] = np.asarray([(p.x, p.y, p.z) for p in positions])
-
-        xs = np.unique(arr[:, 0])
-        ys = np.unique(arr[:, 1])
-
-        # Sort into y-major order and reshape
-        sort_idx = np.lexsort((arr[:, 0], arr[:, 1]))
-        z_grid = arr[sort_idx, 2].reshape(len(ys), len(xs))
+        xs, ys, z_grid = _positions_to_grid(positions)
 
         # Build mask (ys major, xs minor)
         mask: NDArray[np.bool_] = np.zeros_like(z_grid, dtype=bool)
@@ -365,10 +341,7 @@ class CoordinateTransformer:
 
             z_grid_masked[mask] = interpolated
 
-        new_positions = [
-            Position(x=float(x), y=float(y), z=float(z)) for y, row in zip(ys, z_grid_masked) for x, z in zip(xs, row)
-        ]
-        return new_positions
+        return _grid_to_positions(xs, ys, z_grid_masked)
 
 
 @dataclass(frozen=True)
