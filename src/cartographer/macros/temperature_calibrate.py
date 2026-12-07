@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, final
 
@@ -15,6 +16,8 @@ from cartographer.lib.log import log_duration
 from cartographer.macros.fields import param, parse
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from cartographer.interfaces.configuration import Configuration
     from cartographer.interfaces.multiprocessing import Scheduler, TaskExecutor
 
@@ -26,17 +29,35 @@ PROGRESS_LOG_INTERVAL = 30.0  # Log progress every 30 seconds
 STALL_WARNING_TIME = 60.0  # Warn after 60 seconds of no progress
 STALL_ABORT_TIME = 300.0  # Abort after 5 minutes of no progress
 MAX_PHASE_TIME = 5400.0  #  Abort after 90 minutes for any single phase
+# Keep one sample per interval. Coil temperature moves over minutes, so ~10 Hz is ample
+# for the fit, whereas keeping every sample (~600 Hz) piles up enough objects over a
+# phase that Klipper's garbage collection blocked the reactor for 0.38 s and the main
+# MCU shut down with "Timer too close".
+SAMPLE_INTERVAL = 0.1
 
 
 class TemperatureStallError(RuntimeError):
     """Raised when temperature stops making progress toward the target."""
 
 
+def _write_samples(samples: list[Sample], label: str) -> list[str]:
+    if not samples:
+        return []
+    try:
+        path = generate_filepath(label)
+        write_samples_to_csv(samples, path)
+    except Exception as e:
+        logger.warning("Failed to write samples to CSV: %s", e)
+        return []
+    logger.info("Wrote raw data to: %s", path)
+    return [path]
+
+
 @dataclass(frozen=True)
 class TemperatureCalibrateParams:
     """Parameters for CARTOGRAPHER_CALIBRATE_TEMPERATURE."""
 
-    min_temp: int = param("Minimum coil temperature", default=40, min=40, max=50)
+    min_temp: int = param("Minimum coil temperature", default=40, min=25, max=50)
     max_temp: int = param("Maximum coil temperature", default=60, min=60, max=90)
     bed_temp: int = param("Bed temperature target", default=90, min=90, max=120)
     z_speed: int = param("Z movement speed", default=5, min=1)
@@ -100,22 +121,21 @@ class TemperatureCalibrateMacro(Macro):
         heights = [1, 2, 3]
         csv_files: list[str] = []
 
-        for phase, height in enumerate(heights, 1):
-            logger.info("Starting Phase %d of %d (height=%.1fmm)", phase, len(heights), height)
-            self._cool_down_phase(cooling_height, p.min_temp, p.z_speed, gcmd=params)
-            samples = self._heat_up_phase(height, p.bed_temp, p.min_temp, p.max_temp, p.z_speed, gcmd=params)
-            data_per_height[height] = samples
+        with self._calibration_stream(params):
+            for phase, height in enumerate(heights, 1):
+                logger.info("Starting Phase %d of %d (height=%.1fmm)", phase, len(heights), height)
+                cool_samples: list[Sample] = []
+                samples: list[Sample] = []
+                # Written even if the phase aborts, so hours of data are never lost with it.
+                try:
+                    self._cool_down_phase(cooling_height, p.min_temp, p.z_speed, cool_samples, gcmd=params)
+                    self._heat_up_phase(height, p.bed_temp, p.min_temp, p.max_temp, p.z_speed, samples, gcmd=params)
+                finally:
+                    csv_files += _write_samples(cool_samples, f"temp_calib_cool_before_h{height}mm")
+                    csv_files += _write_samples(samples, f"temp_calib_h{height}mm")
+                data_per_height[height] = samples
+                logger.info("Phase %d complete: collected %d samples", phase, len(samples))
 
-            logger.info("Phase %d complete: collected %d samples", phase, len(samples))
-            path = generate_filepath(f"temp_calib_h{height}mm")
-            try:
-                write_samples_to_csv(samples, path)
-                logger.info("Wrote raw data to: %s", path)
-                csv_files.append(path)
-            except Exception as e:
-                logger.warning("Failed to write samples to CSV: %s", e)
-
-        self.gcode.run_gcode("M140 S0", gcmd=params)
         self.toolhead.move(z=cooling_height, speed=p.z_speed)
 
         model = self.task_executor.run(fit_coil_temperature_model, data_per_height, self.mcu.get_coil_reference())
@@ -129,9 +149,27 @@ class TemperatureCalibrateMacro(Macro):
             "\n".join(csv_files),
         )
 
+    @contextmanager
+    def _calibration_stream(self, gcmd: MacroParams) -> Iterator[None]:
+        """Keep the MCU streaming and turn off the bed without masking a calibration error."""
+        # Callbacks alone do not start MCU streaming. Keep the session open without retaining samples.
+        try:
+            with self.mcu.start_session(lambda _: False):
+                yield
+        except Exception:
+            try:
+                self.gcode.run_gcode("M140 S0", gcmd=gcmd)
+            except Exception:
+                logger.exception("Failed to turn off the calibration bed heater")
+            raise
+        else:
+            self.gcode.run_gcode("M140 S0", gcmd=gcmd)
+
     @log_duration("Cooldown phase")
-    def _cool_down_phase(self, height: float, min_temp: int, z_speed: int, *, gcmd: MacroParams) -> None:
-        """Cool down the probe to minimum temperature."""
+    def _cool_down_phase(
+        self, height: float, min_temp: int, z_speed: int, samples: list[Sample], *, gcmd: MacroParams
+    ) -> None:
+        """Cool down the probe to minimum temperature, recording free-air samples on the way."""
         logger.info("Cooling probe to %d°C, moving to z %.1f", min_temp, height)
 
         self.toolhead.move(z=height, speed=z_speed)
@@ -139,31 +177,52 @@ class TemperatureCalibrateMacro(Macro):
         self.gcode.run_gcode("M140 S0\nM106 S255", gcmd=gcmd)
 
         logger.info("Waiting for coil temperature to reach %d°C", min_temp)
-        self._wait_for_temperature(target_temp=min_temp, cooling=True)
+        self._collect(samples, target_temp=min_temp, cooling=True)
 
     @log_duration("Heat up phase")
     def _heat_up_phase(
-        self, height: float, bed_temp: int, min_temp: int, max_temp: int, z_speed: int, *, gcmd: MacroParams
-    ) -> list[Sample]:
+        self,
+        height: float,
+        bed_temp: int,
+        min_temp: int,
+        max_temp: int,
+        z_speed: int,
+        samples: list[Sample],
+        *,
+        gcmd: MacroParams,
+    ) -> None:
         """Heat up and collect samples during temperature rise."""
-        logger.info("Starting heaters: bed=%d°C, moving to z %.1f", bed_temp, height)
-        self.gcode.run_gcode(f"M140 S{bed_temp}\nM106 S0", gcmd=gcmd)
-
+        logger.info("Moving to z %.1f, then starting heaters: bed=%d°C", height, bed_temp)
         self.toolhead.move(z=height, speed=z_speed)
         self.toolhead.wait_moves()
+        # Heat only once at height: heating during the long descent from the cooling height
+        # warmed the coil past MIN_TEMP before collection could start.
+        self.gcode.run_gcode(f"M140 S{bed_temp}\nM106 S0", gcmd=gcmd)
 
         self._wait_for_temperature(target_temp=min_temp - 1, cooling=False)
 
         logger.info("Collecting data for height %.1f", height)
-        samples: list[Sample] = []
+        self._collect(samples, target_temp=max_temp, cooling=False)
 
-        self.mcu.register_callback(samples.append)
+    def _collect(self, samples: list[Sample], target_temp: int, cooling: bool) -> None:
+        """
+        Record samples until the coil reaches target_temp.
+
+        Skips samples from before the last move ended, and keeps one per SAMPLE_INTERVAL.
+        """
+        next_time = self.toolhead.get_last_move_time()
+
+        def collect(sample: Sample) -> None:
+            nonlocal next_time
+            if sample.time >= next_time:
+                samples.append(sample)
+                next_time = sample.time + SAMPLE_INTERVAL
+
+        self.mcu.register_callback(collect)
         try:
-            self._wait_for_temperature(target_temp=max_temp, cooling=False)
+            self._wait_for_temperature(target_temp=target_temp, cooling=cooling)
         finally:
-            self.mcu.unregister_callback(samples.append)
-
-        return samples
+            self.mcu.unregister_callback(collect)
 
     def _get_current_temperature(self) -> float | None:
         """Get the current coil temperature from the last sample."""
@@ -196,6 +255,10 @@ class TemperatureCalibrateMacro(Macro):
 
             current_temp = self._get_current_temperature()
             if current_temp is None:
+                now = time.monotonic()
+                if now - last_progress_time >= STALL_ABORT_TIME or now - phase_start_time >= MAX_PHASE_TIME:
+                    msg = f"No coil temperature readings while waiting to {phase} {target_temp}°C"
+                    raise TemperatureStallError(msg)
                 continue
 
             # Check if we've reached the target
