@@ -117,13 +117,9 @@ def _compute_mesh_assignment_radius(grid: MeshGrid) -> float:
 
 def _build_invalid_point_diagnostics(
     invalid_points: list[tuple[Point, int]],
-    samples: list[Sample],
-    *,
-    position_offset: tuple[float, float],
+    sample_positions: list[Point],
 ) -> list[str]:
     """Report nearest positioned raw samples for up to 20 invalid points and count the rest."""
-    ox, oy = position_offset
-    sample_positions = [(s.position.x + ox, s.position.y + oy) for s in samples if s.position is not None]
     lines: list[str] = []
     for point, assigned in invalid_points[:_MAX_INVALID_DIAGNOSTICS]:
         gx, gy = point
@@ -387,13 +383,7 @@ class BedMeshCalibrateMacro(Macro, SupportsFallbackMacro):
         )
 
         # Convert results to positions
-        positions = self._results_to_positions(
-            results,
-            height,
-            samples,
-            assignment_radius,
-            position_offset=probe_offset,
-        )
+        positions = self._results_to_positions(results, height, samples, assignment_radius)
         return self.coordinate_transformer.apply_faulty_regions(positions, self.config.faulty_regions)
 
     def _results_to_positions(
@@ -402,8 +392,6 @@ class BedMeshCalibrateMacro(Macro, SupportsFallbackMacro):
         height: float,
         samples: list[Sample],
         assignment_radius: float,
-        *,
-        position_offset: tuple[float, float],
     ) -> list[Position]:
         """Convert grid results to Position objects."""
         positions: list[Position] = []
@@ -414,7 +402,12 @@ class BedMeshCalibrateMacro(Macro, SupportsFallbackMacro):
         if invalid_points:
             raw_count = len(samples)
             assigned_count = sum(r.sample_count for r in results)
-            diag_lines = _build_invalid_point_diagnostics(invalid_points, samples, position_offset=position_offset)
+            sample_positions = [
+                self.coordinate_transformer.nozzle_to_probe((s.position.x, s.position.y))
+                for s in samples
+                if s.position is not None
+            ]
+            diag_lines = _build_invalid_point_diagnostics(invalid_points, sample_positions)
             msg_lines = [
                 f"Mesh scan failed: {len(invalid_points)}/{len(results)} grid points have no valid samples."
                 f" Raw samples: {raw_count}. Assigned to grid: {assigned_count}."
