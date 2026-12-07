@@ -52,6 +52,7 @@ class MockBedMeshAdapter(BedMeshAdapter):
     def __init__(self):
         self.mesh_positions: list[Position] = []
         self.mesh_profile: str = ""
+        self.saved_profiles: set[str] = set()
         self.objects: list[list[tuple[float, float]]] = []
 
     @override
@@ -59,9 +60,13 @@ class MockBedMeshAdapter(BedMeshAdapter):
         self.mesh_positions = []
 
     @override
-    def apply_mesh(self, mesh_points: list[Position], profile_name: str | None = None):
+    def apply_mesh(
+        self, mesh_points: list[Position], profile_name: str | None = None, *, save_profile: bool = True
+    ) -> None:
         self.mesh_positions = mesh_points.copy()
         self.mesh_profile = profile_name or ""
+        if save_profile and profile_name is not None:
+            self.saved_profiles.add(profile_name)
 
         coords = np.asarray([p.as_tuple() for p in mesh_points])
 
@@ -208,6 +213,10 @@ class TestBedMeshIntegration:
         assert "Assignment radius: 5.00mm." in msg
         assert "(90.00,10.00) assigned=0 nearest=(96.00,10.00) dist=6.00mm" in msg
 
+    @pytest.mark.parametrize(
+        ("save", "profile", "expected_save"),
+        [(None, "default", True), ("1", "custom", True), ("0", "default", False), ("0", "custom", False)],
+    )
     def test_regular_mesh_boundary_and_coordinate_transformation(
         self,
         mocker: MockerFixture,
@@ -218,6 +227,9 @@ class TestBedMeshIntegration:
         mesh_config: BedMeshCalibrateConfiguration,
         adapter: MockBedMeshAdapter,
         toolhead: MockToolhead,
+        save: str | None,
+        profile: str,
+        expected_save: bool,
     ):
         """Test that regular mesh generates correct points and transforms coordinates properly."""
 
@@ -233,10 +245,15 @@ class TestBedMeshIntegration:
         session.get_items = mocker.Mock(return_value=mock_samples)
 
         params.params = {"METHOD": "scan"}
+        if save is not None:
+            params.params["SAVE"] = save
+            params.params["PROFILE"] = profile
         bed_mesh_macro.run(params)
 
         # Verify that mesh was applied
         assert len(adapter.mesh_positions) == len(expected_probe_positions)
+        assert adapter.mesh_profile == profile
+        assert adapter.saved_profiles == ({profile} if expected_save else set())
 
         zero_reference_position = (
             float(mesh_config.zero_reference_position[0]),
@@ -342,6 +359,26 @@ class TestBedMeshIntegration:
         with pytest.raises(ValueError):
             bed_mesh_macro.run(params)
 
+    @pytest.mark.parametrize("save", ["", "invalid", "0.5"])
+    def test_invalid_save_is_rejected_before_movement(
+        self,
+        mocker: MockerFixture,
+        bed_mesh_macro: BedMeshCalibrateMacro,
+        params: MockParams,
+        toolhead: MockToolhead,
+        adapter: MockBedMeshAdapter,
+        save: str,
+    ) -> None:
+        clear_mesh = mocker.spy(adapter, "clear_mesh")
+        params.params = {"SAVE": save}
+
+        with pytest.raises(ValueError):
+            bed_mesh_macro.run(params)
+
+        assert not toolhead.moves
+        clear_mesh.assert_not_called()
+
+    @pytest.mark.parametrize("save", [None, "0", "1"])
     def test_adaptive_mesh_boundary_and_coordinate_transformation(
         self,
         mocker: MockerFixture,
@@ -352,6 +389,7 @@ class TestBedMeshIntegration:
         mesh_config: BedMeshCalibrateConfiguration,
         adapter: MockBedMeshAdapter,
         toolhead: MockToolhead,
+        save: str | None,
     ):
         """Test adaptive mesh with object boundaries."""
 
@@ -376,6 +414,8 @@ class TestBedMeshIntegration:
         session.get_items = mocker.Mock(return_value=mock_samples)
 
         params.params = {"METHOD": "scan", "ADAPTIVE": "1"}
+        if save is not None:
+            params.params["SAVE"] = save
         bed_mesh_macro.run(params)
 
         # Verify adaptive mesh was applied
@@ -396,6 +436,7 @@ class TestBedMeshIntegration:
 
         # Verify that no profile was set for adaptive mesh
         assert adapter.mesh_profile == ""
+        assert not adapter.saved_profiles
 
         # Convert toolhead moves to set of (rounded) XY positions
         actual_move_positions = {(round(x, 1), round(y, 1)) for x, y in toolhead.moves}

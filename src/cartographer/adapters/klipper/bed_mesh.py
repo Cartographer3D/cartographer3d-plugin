@@ -45,7 +45,9 @@ class KlipperBedMesh(BedMeshAdapter):
         self.bed_mesh.set_mesh(None)
 
     @override
-    def apply_mesh(self, mesh_points: list[Position], profile_name: str | None = None) -> None:
+    def apply_mesh(
+        self, mesh_points: list[Position], profile_name: str | None = None, *, save_profile: bool = True
+    ) -> None:
         coords = np.asarray([p.as_tuple() for p in mesh_points])
 
         xs_rounded = np.round(coords[:, 0], ROUND_DECIMALS)
@@ -92,5 +94,5 @@ class KlipperBedMesh(BedMeshAdapter):
             raise RuntimeError(str(e)) from e
 
         self.bed_mesh.set_mesh(mesh)
-        if profile_name is not None:
+        if save_profile and profile_name is not None:
             self.bed_mesh.save_profile(profile_name)
