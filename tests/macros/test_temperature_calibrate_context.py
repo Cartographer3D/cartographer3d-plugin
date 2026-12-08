@@ -61,11 +61,31 @@ def test_all_calibration_scripts_receive_original_command(
     config.save_coil_model.assert_called_once_with(executor.run.return_value)
 
 
-@pytest.mark.parametrize("failing_cleanup", ["heater-off", "stream-close"])
-def test_heating_stall_attempts_bed_shutdown_before_cleanup(
-    mocker: MockerFixture,
-    calibration: tuple[TemperatureCalibrateMacro, MockParams, Mock, Mock, Mock, Mock],
-    failing_cleanup: str,
+def test_bed_off_failure_does_not_hide_the_heating_stall(
+    mocker: MockerFixture, calibration: tuple[TemperatureCalibrateMacro, MockParams, Mock, Mock, Mock, Mock]
+) -> None:
+    # Arrange
+    macro, params, mcu, gcode, executor, _ = calibration
+    params.params["INTERLEAVE"] = "0"
+    stall = TemperatureStallError("heating stalled")
+    # Cooldown and warmup finish; the wait during sample collection stalls.
+    _ = mocker.patch.object(macro, "_wait_for_temperature", side_effect=[None, None, stall])
+    # The initial cooldown and heat commands succeed; the final bed-off fails.
+    gcode.run_gcode.side_effect = [None, None, RuntimeError("heater command failed")]
+
+    # Act
+    with pytest.raises(TemperatureStallError) as error:
+        macro.run(params)
+
+    # Assert
+    assert error.value is stall
+    assert gcode.run_gcode.call_args == call("M140 S0", gcmd=params)
+    mcu.start_session.return_value.__exit__.assert_called_once()
+    executor.run.assert_not_called()
+
+
+def test_heating_stall_attempts_bed_off_before_saving_samples_and_closing_stream(
+    mocker: MockerFixture, calibration: tuple[TemperatureCalibrateMacro, MockParams, Mock, Mock, Mock, Mock]
 ) -> None:
     # Arrange
     macro, params, mcu, gcode, executor, _ = calibration
@@ -73,19 +93,16 @@ def test_heating_stall_attempts_bed_shutdown_before_cleanup(
     stall = TemperatureStallError("heating stalled")
     sample = Sample(time=1.0, temperature=55.0, frequency=3e6, raw_count=0, position=None)
 
-    def wait_for_temperature(*, target_temp: int, **_: object) -> None:
+    def stall_during_heating(*, target_temp: int, **_: object) -> None:
         if target_temp == 60:
-            mcu.register_callback.call_args.args[0](sample)
+            record_sample = mcu.register_callback.call_args.args[0]
+            record_sample(sample)
             raise stall
 
-    _ = mocker.patch.object(macro, "_wait_for_temperature", side_effect=wait_for_temperature)
+    _ = mocker.patch.object(macro, "_wait_for_temperature", side_effect=stall_during_heating)
     write_samples = mocker.patch("cartographer.macros.temperature_calibrate.write_samples_to_csv")
     close_stream = mcu.start_session.return_value.__exit__
-    if failing_cleanup == "heater-off":
-        gcode.run_gcode.side_effect = [None, None, RuntimeError("heater command failed")]
-    else:
-        close_stream.side_effect = RuntimeError("stream teardown failed")
-
+    close_stream.side_effect = RuntimeError("stream teardown failed")
     cleanup = Mock()
     cleanup.attach_mock(gcode.run_gcode, "gcode")
     cleanup.attach_mock(write_samples, "write_samples")
