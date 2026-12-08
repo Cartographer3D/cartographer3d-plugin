@@ -49,14 +49,17 @@ class CoilTemperatureCompensationModel(TemperatureCompensationModel):
         quad_coeffs = self._build_quadratic_coefficients(temp_source, freq_offset)
         discriminant = self._calculate_discriminant(quad_coeffs)
 
+        if self.temperature_range is None:
+            if discriminant < 0:
+                return self._apply_linear_compensation(
+                    frequency, temp_source, temp_target, param_a_interp, param_b_interp
+                )
+            return self._apply_quadratic_compensation(temp_target, discriminant, quad_coeffs)
+
         if discriminant < 0:
             param_a, param_b = param_a_interp, param_b_interp
         else:
             param_a, param_b = self._curve_parameters(discriminant, quad_coeffs)
-        if self.temperature_range is None:
-            if discriminant < 0:
-                return self._apply_linear_compensation(frequency, temp_source, temp_target, param_a, param_b)
-            return self._apply_quadratic_compensation(temp_target, discriminant, quad_coeffs)
         # Move along the selected curve from source to target temperature. Inside the calibrated
         # range this equals the quadratic evaluation above; outside it the curve continues along
         # its slope at the nearer end. Extrapolating the quadratic itself runs away: its curvature,
