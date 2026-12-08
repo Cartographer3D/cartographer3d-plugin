@@ -279,16 +279,8 @@ class TemperatureCalibrateMacro(Macro):
 
     def _dwell(self, samples: list[Sample], seconds: float, target: float, progress: _HeatProgress) -> bool:
         """Collect at the current height for up to `seconds`; True once the coil reaches `target`."""
-        next_time = self.toolhead.get_last_move_time() + SETTLE_TIME
-
-        def collect(sample: Sample) -> None:
-            nonlocal next_time
-            if sample.time >= next_time:
-                samples.append(sample)
-                next_time = sample.time + SAMPLE_INTERVAL
-
-        self.mcu.register_callback(collect)
-        try:
+        settle_until = self.toolhead.get_last_move_time() + SETTLE_TIME
+        with self._record_samples(samples, start_time=settle_until):
             end = time.monotonic() + seconds
             while time.monotonic() < end:
                 self.scheduler.sleep(SAMPLE_INTERVAL)
@@ -296,8 +288,6 @@ class TemperatureCalibrateMacro(Macro):
                 progress.update(temperature, target)
                 if temperature is not None and temperature >= target:
                     return True
-        finally:
-            self.mcu.unregister_callback(collect)
         return False
 
     @log_duration("Cooldown phase")
@@ -340,12 +330,14 @@ class TemperatureCalibrateMacro(Macro):
         self._collect(samples, target_temp=max_temp, cooling=False)
 
     def _collect(self, samples: list[Sample], target_temp: int, cooling: bool) -> None:
-        """
-        Record samples until the coil reaches target_temp.
+        """Record samples after the last move until the coil reaches the target."""
+        with self._record_samples(samples, start_time=self.toolhead.get_last_move_time()):
+            self._wait_for_temperature(target_temp=target_temp, cooling=cooling)
 
-        Skips samples from before the last move ended, and keeps one per SAMPLE_INTERVAL.
-        """
-        next_time = self.toolhead.get_last_move_time()
+    @contextmanager
+    def _record_samples(self, samples: list[Sample], *, start_time: float) -> Iterator[None]:
+        """Keep at most one sample per interval from the given print time."""
+        next_time = start_time
 
         def collect(sample: Sample) -> None:
             nonlocal next_time
@@ -355,7 +347,7 @@ class TemperatureCalibrateMacro(Macro):
 
         self.mcu.register_callback(collect)
         try:
-            self._wait_for_temperature(target_temp=target_temp, cooling=cooling)
+            yield
         finally:
             self.mcu.unregister_callback(collect)
 
