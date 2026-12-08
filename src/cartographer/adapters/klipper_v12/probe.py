@@ -48,7 +48,7 @@ class KlipperV12CartographerProbe:
     def run_probe(self, gcmd: GCodeCommand) -> list[float]:
         """Execute a single probe and return [x, y, z] position list."""
         pos = self.toolhead.get_position()
-        trigger_pos = self.probe.perform_probe(gcmd=gcmd)
+        trigger_pos = self.probe.perform_probe(gcmd=gcmd, speed=gcmd.get_float("PROBE_SPEED", None, above=0.0))
         return [pos.x, pos.y, trigger_pos]
 
     def get_status(self, eventtime: float) -> dict[str, object]:

@@ -414,11 +414,12 @@ def test_filtered_command_inherits_live_context(mocker: MockerFixture, host: Moc
 @pytest.mark.parametrize("fail", [False, True])
 def test_native_probe_forwards_actual_command_without_binding(host: Mock, fail: bool) -> None:
     _, probe = register(host)
-    incoming = cast("GCodeCommand", cast("object", Command("PROBE", "probe", {})))
+    incoming = cast("GCodeCommand", cast("object", Command("PROBE", "probe", {"PROBE_SPEED": "20"})))
     host.toolhead.get_position.return_value = Position(10, 20, 5)
 
-    def perform_probe(*, gcmd: GCodeCommand) -> float:
+    def perform_probe(*, gcmd: GCodeCommand, speed: float | None = None) -> float:
         assert gcmd is incoming
+        assert speed == 20.0
         if fail:
             msg = "probe failure"
             raise ValueError(msg)
@@ -444,7 +445,7 @@ def test_real_probe_native_rapid_diagnostic_and_point_contract(host: Mock) -> No
     host.device.scan_mode.offset.as_tuple.return_value = (1.0, 2.0, 3.0)
     native_command = cast("GCodeCommand", cast("object", command))
     assert probe.run_probe(native_command, object()) == [10, 20, 1.5]
-    host.device.scan_mode.perform_probe.assert_called_once_with(gcmd=native_command)
+    host.device.scan_mode.perform_probe.assert_called_once_with(gcmd=native_command, speed=None)
     assert probe.get_offsets() == (1.0, 2.0, 3.0)
     assert probe.get_lift_speed(native_command) == 8 and probe.get_lift_speed() == 6
     for triggered in (True, False):

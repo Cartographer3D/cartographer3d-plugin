@@ -37,10 +37,12 @@ def session(probe_mode: Mock, toolhead: Mock) -> KlipperProbeSession:
 def test_native_probe_preserves_command(toolhead: Mock, probe_mode: Mock) -> None:
     probe = KlipperV12CartographerProbe(toolhead, probe_mode, Mock(), Mock(), Mock())
     gcmd = Mock()
+    gcmd.get_float.return_value = 18.0
 
     assert probe.run_probe(gcmd) == [10, 20, 1.5]
 
-    probe_mode.perform_probe.assert_called_once_with(gcmd=gcmd)
+    gcmd.get_float.assert_called_once_with("PROBE_SPEED", None, above=0.0)
+    probe_mode.perform_probe.assert_called_once_with(gcmd=gcmd, speed=18.0)
     assert probe_mode.perform_probe.call_args.kwargs["gcmd"] is gcmd
 
 
@@ -48,11 +50,26 @@ class TestRunProbe:
     def test_calls_perform_probe(self, session: KlipperProbeSession, probe_mode: Mock) -> None:
         gcmd = Mock()
         gcmd.get = Mock(return_value=None)
+        gcmd.get_float = Mock(return_value=None)
 
         session.run_probe(gcmd)
 
-        probe_mode.perform_probe.assert_called_once_with(gcmd=gcmd)
+        probe_mode.perform_probe.assert_called_once_with(gcmd=gcmd, speed=None)
         assert probe_mode.perform_probe.call_args.kwargs["gcmd"] is gcmd
+
+    def test_passes_probe_speed(self, session: KlipperProbeSession, probe_mode: Mock) -> None:
+        # Homing via probe:z_virtual_endstop sends stepper_z homing_speed as PROBE_SPEED.
+        gcmd = Mock()
+        gcmd.get = Mock(return_value=None)
+
+        def get_float(name: str, default: float | None = None, **_: float) -> float | None:
+            return 20.0 if name == "PROBE_SPEED" else default
+
+        gcmd.get_float = Mock(side_effect=get_float)
+
+        session.run_probe(gcmd)
+
+        probe_mode.perform_probe.assert_called_once_with(gcmd=gcmd, speed=20.0)
 
     def test_stores_result(self, session: KlipperProbeSession) -> None:
         gcmd = Mock()
