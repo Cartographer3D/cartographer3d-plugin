@@ -50,9 +50,9 @@ def test_all_calibration_scripts_receive_original_command(
         call("M140 S90\nM106 S0", gcmd=params),
     ] * ramps + [call("M140 S0", gcmd=params)]
     assert all(script_call.kwargs["gcmd"] is params for script_call in gcode.run_gcode.call_args_list)
-    ramp_waits = [call(target_temp=40, cooling=True), call(target_temp=39, cooling=False)]
+    ramp_waits = [call(target_temp=40, cooling=True, phase_start_time=None), call(target_temp=39, cooling=False)]
     if not interleave:
-        ramp_waits.append(call(target_temp=60, cooling=False))
+        ramp_waits.append(call(target_temp=60, cooling=False, phase_start_time=mocker.ANY))
     assert wait.call_args_list == ramp_waits * ramps
     assert mcu.register_callback.call_count == mcu.unregister_callback.call_count == 2 * ramps
     executor.run.assert_called_once_with(mocker.ANY, {1: [], 2: [], 3: []}, mcu.get_coil_reference.return_value)
