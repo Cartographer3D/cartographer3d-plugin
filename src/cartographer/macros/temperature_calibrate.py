@@ -130,6 +130,9 @@ class TemperatureCalibrateMacro(Macro):
                 try:
                     self._cool_down_phase(cooling_height, p.min_temp, p.z_speed, cool_samples, gcmd=params)
                     self._heat_up_phase(height, p.bed_temp, p.min_temp, p.max_temp, p.z_speed, samples, gcmd=params)
+                except Exception:
+                    self._try_turn_off_bed(params)
+                    raise
                 finally:
                     csv_files += _write_samples(cool_samples, f"temp_calib_cool_before_h{height}mm")
                     csv_files += _write_samples(samples, f"temp_calib_h{height}mm")
@@ -151,19 +154,32 @@ class TemperatureCalibrateMacro(Macro):
 
     @contextmanager
     def _calibration_stream(self, gcmd: MacroParams) -> Iterator[None]:
-        """Keep the MCU streaming and turn off the bed without masking a calibration error."""
+        """Keep the MCU streaming without letting stream teardown mask a calibration error."""
         # Callbacks alone do not start MCU streaming. Keep the session open without retaining samples.
+        calibration_error: Exception | None = None
         try:
             with self.mcu.start_session(lambda _: False):
-                yield
-        except Exception:
-            try:
-                self.gcode.run_gcode("M140 S0", gcmd=gcmd)
-            except Exception:
-                logger.exception("Failed to turn off the calibration bed heater")
+                try:
+                    yield
+                except Exception as error:
+                    calibration_error = error
+                    raise
+        except Exception as error:
+            if calibration_error is None:
+                self._try_turn_off_bed(gcmd)
+            elif error is not calibration_error:
+                logger.exception("Failed to close the calibration stream")
+                raise calibration_error from None
             raise
         else:
             self.gcode.run_gcode("M140 S0", gcmd=gcmd)
+
+    def _try_turn_off_bed(self, gcmd: MacroParams) -> None:
+        """Attempt bed shutdown without masking the error that aborted calibration."""
+        try:
+            self.gcode.run_gcode("M140 S0", gcmd=gcmd)
+        except Exception:
+            logger.exception("Failed to turn off the calibration bed heater")
 
     @log_duration("Cooldown phase")
     def _cool_down_phase(

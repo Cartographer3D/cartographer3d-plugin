@@ -78,6 +78,45 @@ def test_calibration_attempts_heater_off_on_stall_without_masking_the_stall(
     executor.run.assert_not_called()
 
 
+def test_heater_off_precedes_abort_cleanup_and_stream_failure_preserves_stall(
+    mocker: MockerFixture, calibration: tuple[TemperatureCalibrateMacro, MockParams, Mock, Mock, Mock, Mock]
+) -> None:
+    macro, params, mcu, gcode, executor, _ = calibration
+    params.params["INTERLEAVE"] = "0"
+    stall = TemperatureStallError("heating stalled")
+    sample = Sample(time=1.0, temperature=55.0, frequency=3e6, raw_count=0, position=None)
+
+    def wait(*, target_temp: int, **_: object) -> None:
+        if target_temp == 60:
+            callback = mcu.register_callback.call_args.args[0]
+            callback(sample)
+            raise stall
+
+    def close_stream(*_: object) -> None:
+        msg = "stream teardown failed"
+        raise RuntimeError(msg)
+
+    _ = mocker.patch.object(macro, "_wait_for_temperature", side_effect=wait)
+    write = mocker.patch("cartographer.macros.temperature_calibrate.write_samples_to_csv")
+    session = mcu.start_session.return_value
+    session.__exit__.side_effect = close_stream
+    cleanup = Mock()
+    cleanup.attach_mock(gcode.run_gcode, "gcode")
+    cleanup.attach_mock(write, "write")
+    cleanup.attach_mock(session.__exit__, "close_stream")
+
+    with pytest.raises(TemperatureStallError) as error:
+        macro.run(params)
+
+    assert error.value is stall
+    assert cleanup.mock_calls[-3:] == [
+        call.gcode("M140 S0", gcmd=params),
+        call.write([sample], "samples.csv"),
+        call.close_stream(mocker.ANY, mocker.ANY, mocker.ANY),
+    ]
+    executor.run.assert_not_called()
+
+
 def test_csv_path_failure_does_not_hide_printer_shutdown(
     mocker: MockerFixture, calibration: tuple[TemperatureCalibrateMacro, MockParams, Mock, Mock, Mock, Mock]
 ) -> None:
