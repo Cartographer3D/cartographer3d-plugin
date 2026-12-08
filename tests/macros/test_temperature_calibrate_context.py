@@ -30,33 +30,31 @@ def calibration(mocker: MockerFixture) -> tuple[TemperatureCalibrateMacro, MockP
     return macro, params, mcu, gcode, executor, config
 
 
+@pytest.mark.parametrize("interleave", [False, True])
 def test_all_calibration_scripts_receive_original_command(
-    mocker: MockerFixture, calibration: tuple[TemperatureCalibrateMacro, MockParams, Mock, Mock, Mock, Mock]
+    mocker: MockerFixture,
+    calibration: tuple[TemperatureCalibrateMacro, MockParams, Mock, Mock, Mock, Mock],
+    interleave: bool,
 ) -> None:
     macro, params, mcu, gcode, executor, config = calibration
+    if not interleave:
+        params.params = {"INTERLEAVE": "0"}
+    mcu.get_last_sample.return_value = Sample(time=1.0, temperature=60.0, frequency=3e6, raw_count=0, position=None)
     wait = mocker.patch.object(macro, "_wait_for_temperature")
 
     macro.run(params)
 
+    ramps = 1 if interleave else 3
     assert gcode.run_gcode.call_args_list == [
-        script_call
-        for _ in range(3)
-        for script_call in (
-            call("M140 S0\nM106 S255", gcmd=params),
-            call("M140 S90\nM106 S0", gcmd=params),
-        )
-    ] + [call("M140 S0", gcmd=params)]
+        call("M140 S0\nM106 S255", gcmd=params),
+        call("M140 S90\nM106 S0", gcmd=params),
+    ] * ramps + [call("M140 S0", gcmd=params)]
     assert all(script_call.kwargs["gcmd"] is params for script_call in gcode.run_gcode.call_args_list)
-    assert wait.call_args_list == [
-        wait_call
-        for _ in range(3)
-        for wait_call in (
-            call(target_temp=40, cooling=True),
-            call(target_temp=39, cooling=False),
-            call(target_temp=60, cooling=False),
-        )
-    ]
-    assert mcu.register_callback.call_count == mcu.unregister_callback.call_count == 6
+    ramp_waits = [call(target_temp=40, cooling=True), call(target_temp=39, cooling=False)]
+    if not interleave:
+        ramp_waits.append(call(target_temp=60, cooling=False))
+    assert wait.call_args_list == ramp_waits * ramps
+    assert mcu.register_callback.call_count == mcu.unregister_callback.call_count == 2 * ramps
     executor.run.assert_called_once_with(mocker.ANY, {1: [], 2: [], 3: []}, mcu.get_coil_reference.return_value)
     config.save_coil_model.assert_called_once_with(executor.run.return_value)
 
@@ -126,6 +124,7 @@ def test_csv_path_failure_does_not_hide_printer_shutdown(
     mocker: MockerFixture, calibration: tuple[TemperatureCalibrateMacro, MockParams, Mock, Mock, Mock, Mock]
 ) -> None:
     macro, params, mcu, gcode, _, _ = calibration
+    params.params = {"INTERLEAVE": "0"}
 
     def wait(*, target_temp: int, **_: object) -> None:
         if target_temp == 60:
@@ -144,6 +143,45 @@ def test_csv_path_failure_does_not_hide_printer_shutdown(
     generate_filepath.assert_called_once_with("temp_calib_h1mm")
     assert gcode.run_gcode.call_args == call("M140 S0", gcmd=params)
     assert mcu.register_callback.call_count == mcu.unregister_callback.call_count == 2
+
+
+@pytest.mark.parametrize("stall_time, phase_time", [(4.0, 10.0), (10.0, 4.0)], ids=["stall", "phase-timeout"])
+def test_interleaved_dwell_aborts_and_turns_off_bed_when_no_samples_arrive(
+    mocker: MockerFixture,
+    calibration: tuple[TemperatureCalibrateMacro, MockParams, Mock, Mock, Mock, Mock],
+    stall_time: float,
+    phase_time: float,
+) -> None:
+    macro, params, mcu, gcode, executor, _ = calibration
+    deadline = min(stall_time, phase_time)
+    now = 0.0
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+        assert now <= deadline + 0.1
+
+    clock = mocker.patch("cartographer.macros.temperature_calibrate.time")
+    clock.monotonic.side_effect = lambda: now
+    _ = mocker.patch.object(macro.scheduler, "sleep", side_effect=sleep)
+    _ = mocker.patch.object(macro, "_wait_for_temperature")
+    _ = mocker.patch("cartographer.macros.temperature_calibrate.STALL_ABORT_TIME", stall_time)
+    _ = mocker.patch("cartographer.macros.temperature_calibrate.MAX_PHASE_TIME", phase_time)
+    mcu.get_last_sample.return_value = None
+
+    with pytest.raises(TemperatureStallError, match="No coil temperature readings during interleaved heating"):
+        macro.run(params)
+
+    assert now >= deadline
+    assert gcode.run_gcode.call_args_list == [
+        call("M140 S0\nM106 S255", gcmd=params),
+        call("M140 S90\nM106 S0", gcmd=params),
+        call("M140 S0", gcmd=params),
+    ]
+    assert mcu.register_callback.call_count == 3  # cooldown and two dwells
+    assert mcu.register_callback.call_args_list == mcu.unregister_callback.call_args_list
+    mcu.start_session.return_value.__exit__.assert_called_once()
+    executor.run.assert_not_called()
 
 
 def test_wait_for_temperature_aborts_when_no_samples_arrive(
