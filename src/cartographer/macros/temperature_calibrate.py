@@ -155,8 +155,6 @@ class TemperatureCalibrateMacro(Macro):
             speed=self.config.general.travel_speed,
         )
 
-        # Collect data at 3 different heights
-        data_per_height: dict[float, list[Sample]] = {}
         heights = [1, 2, 3]
         csv_files: list[str] = []
 
@@ -164,22 +162,7 @@ class TemperatureCalibrateMacro(Macro):
             if p.interleave:
                 data_per_height = self._run_interleaved(heights, cooling_height, p, csv_files, gcmd=params)
             else:
-                for phase, height in enumerate(heights, 1):
-                    logger.info("Starting Phase %d of %d (height=%.1fmm)", phase, len(heights), height)
-                    cool_samples: list[Sample] = []
-                    samples: list[Sample] = []
-                    # Written even if the phase aborts, so hours of data are never lost with it.
-                    try:
-                        self._cool_down_phase(cooling_height, p.min_temp, p.z_speed, cool_samples, gcmd=params)
-                        self._heat_up_phase(height, p.bed_temp, p.min_temp, p.max_temp, p.z_speed, samples, gcmd=params)
-                    except Exception:
-                        self._try_turn_off_bed(params)
-                        raise
-                    finally:
-                        csv_files += _write_samples(cool_samples, f"temp_calib_cool_before_h{height}mm")
-                        csv_files += _write_samples(samples, f"temp_calib_h{height}mm")
-                    data_per_height[height] = samples
-                    logger.info("Phase %d complete: collected %d samples", phase, len(samples))
+                data_per_height = self._run_sequential(heights, cooling_height, p, csv_files, gcmd=params)
 
         self.toolhead.move(z=cooling_height, speed=p.z_speed)
 
@@ -222,6 +205,35 @@ class TemperatureCalibrateMacro(Macro):
             self.gcode.run_gcode("M140 S0", gcmd=gcmd)
         except Exception:
             logger.exception("Failed to turn off the calibration bed heater")
+
+    def _run_sequential(
+        self,
+        heights: Sequence[float],
+        cooling_height: float,
+        p: TemperatureCalibrateParams,
+        csv_files: list[str],
+        *,
+        gcmd: MacroParams,
+    ) -> dict[float, list[Sample]]:
+        """Cool and heat separately at each measurement height."""
+        data_per_height: dict[float, list[Sample]] = {}
+        for phase, height in enumerate(heights, 1):
+            logger.info("Starting Phase %d of %d (height=%.1fmm)", phase, len(heights), height)
+            cool_samples: list[Sample] = []
+            samples: list[Sample] = []
+            # Written even if the phase aborts, so hours of data are never lost with it.
+            try:
+                self._cool_down_phase(cooling_height, p.min_temp, p.z_speed, cool_samples, gcmd=gcmd)
+                self._heat_up_phase(height, p.bed_temp, p.min_temp, p.max_temp, p.z_speed, samples, gcmd=gcmd)
+            except Exception:
+                self._try_turn_off_bed(gcmd)
+                raise
+            finally:
+                csv_files += _write_samples(cool_samples, f"temp_calib_cool_before_h{height}mm")
+                csv_files += _write_samples(samples, f"temp_calib_h{height}mm")
+            data_per_height[height] = samples
+            logger.info("Phase %d complete: collected %d samples", phase, len(samples))
+        return data_per_height
 
     def _run_interleaved(
         self,
