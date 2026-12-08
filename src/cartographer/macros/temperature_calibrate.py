@@ -95,8 +95,8 @@ class TemperatureCalibrateParams:
     bed_temp: int = param("Bed temperature target", default=90, min=90, max=120)
     z_speed: int = param("Z movement speed", default=5, min=1)
     interleave: bool = param(
-        "Cycle through all heights during ONE heating ramp instead of cooling and reheating"
-        " once per height (0). Several times faster, and every height sees the same thermal state.",
+        "Cycle through all heights during one heating ramp."
+        " Set INTERLEAVE=0 to run a separate cooldown and heating ramp at each height.",
         default=True,
     )
     dwell: float = param("Seconds at each height per cycle when interleaving", default=3.0, min=0.5)
