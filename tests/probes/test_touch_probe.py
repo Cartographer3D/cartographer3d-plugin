@@ -7,7 +7,6 @@ import pytest
 
 from cartographer.interfaces.configuration import Configuration, TouchModelConfiguration
 from cartographer.interfaces.printer import Mcu, Position, TemperatureStatus, Toolhead
-from tests.mocks.config import MockConfiguration, default_touch_config
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -183,14 +182,15 @@ def test_home_wait(mocker: MockerFixture, mcu: Mcu, probe: Probe) -> None:
 
 
 @pytest.mark.parametrize(
-    ("config", "hold_ms"),
-    [
-        (MockConfiguration(), 0),
-        (MockConfiguration(touch=replace(default_touch_config, hold_distance=0.06)), 20),
-    ],
+    ("hold_distance", "hold_ms"),
+    [(0.0, 0), (0.06, 20)],
     ids=["disabled", "20ms-at-model-speed"],
 )
-def test_home_start_uses_hold_time_at_model_speed(mocker: MockerFixture, mcu: Mcu, probe: Probe, hold_ms: int) -> None:
+def test_home_start_uses_hold_time_at_model_speed(
+    mocker: MockerFixture, config: Configuration, mcu: Mcu, probe: Probe, hold_distance: float, hold_ms: int
+) -> None:
+    config.save_touch_model(replace(config.touch.models["test_touch"], hold_distance=hold_distance))
+    probe.touch.load_model("test_touch")
     mcu.start_homing_touch = mocker.Mock()
 
     _ = probe.touch.home_start(print_time=1.0)
@@ -198,8 +198,11 @@ def test_home_start_uses_hold_time_at_model_speed(mocker: MockerFixture, mcu: Mc
     mcu.start_homing_touch.assert_called_once_with(1.0, 1000, hold_ms=hold_ms)
 
 
-@pytest.mark.parametrize("config", [MockConfiguration(touch=replace(default_touch_config, hold_distance=0.001))])
-def test_sub_millisecond_hold_is_not_silently_disabled(mocker: MockerFixture, mcu: Mcu, probe: Probe) -> None:
+def test_sub_millisecond_hold_is_not_silently_disabled(
+    mocker: MockerFixture, config: Configuration, mcu: Mcu, probe: Probe
+) -> None:
+    config.save_touch_model(replace(config.touch.models["test_touch"], hold_distance=0.001))
+    probe.touch.load_model("test_touch")
     mcu.start_homing_touch = mocker.Mock()
 
     with pytest.raises(RuntimeError, match="at least 1 ms"):

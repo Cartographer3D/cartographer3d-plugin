@@ -53,7 +53,6 @@ class TouchModeConfiguration:
     retract_distance: float
     models: dict[str, TouchModelConfiguration]
     sample_range: float
-    hold_distance: float = 0.0
 
     @staticmethod
     def from_config(config: Configuration) -> TouchModeConfiguration:
@@ -70,7 +69,6 @@ class TouchModeConfiguration:
             lift_speed=config.general.lift_speed,
             retract_distance=config.touch.retract_distance,
             sample_range=config.touch.sample_range,
-            hold_distance=config.touch.hold_distance,
         )
 
 
@@ -330,8 +328,8 @@ class TouchMode(TouchModelSelectorMixin, ProbeMode, Endstop):
             msg = f"Nozzle temperature must be below {max_temp:d}C, was {nozzle_temperature:.1f}C"
             raise RuntimeError(msg)
         hold_ms = 0
-        if self._config.hold_distance != 0:
-            hold_time = 1000 * self._config.hold_distance / model.speed
+        if model.hold_distance != 0:
+            hold_time = 1000 * model.hold_distance / model.speed
             hold_ms = round(hold_time) if math.isfinite(hold_time) else 0
             if hold_ms <= 0:
                 msg = "hold_distance must produce a hold of at least 1 ms at the touch model speed"

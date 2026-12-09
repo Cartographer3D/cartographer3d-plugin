@@ -248,6 +248,14 @@ class TouchCalibrateParams:
     )
     model: str = param("Model name", default=DEFAULT_TOUCH_MODEL_NAME)
     speed: float = param("Probing speed", default=2.0, min=1, max=5)
+    hold_distance: float = param(
+        "Touch confirmation distance in mm at the calibration speed. Larger values allow more travel before stopping."
+        " 0 disables the hold. Requires compatible G431 firmware (v6.4.0 or later)."
+        " Saved with the touch model.",
+        default=0.0,
+        min=0.0,
+        max=0.2,
+    )
     threshold_start: int = param("Starting threshold", default=500, min=100, key="START")
     threshold_max: int = param("Maximum threshold", default=5000, min=100, key="MAX")
     verification_samples: int = param("Verification sample count", default=10, min=3, max=20)
@@ -288,7 +296,6 @@ class TouchCalibrateMacro(Macro):
             sample_range=self._config.touch.sample_range,
             max_verify_range=effective_sample_range * 2,
         )
-        name = p.model.lower()
 
         if p.threshold_max < p.threshold_start:
             msg = f"MAX ({p.threshold_max}) must be >= START ({p.threshold_start})"
@@ -340,6 +347,7 @@ class TouchCalibrateMacro(Macro):
             effective_config,
             threshold=p.threshold_start,
             speed=p.speed,
+            hold_distance=p.hold_distance,
         )
 
         screener = ThresholdScreener(calibration_mode, p.samples)
@@ -365,7 +373,7 @@ class TouchCalibrateMacro(Macro):
             self._log_calibration_failure(p.threshold_start, p.threshold_max)
             return
 
-        self._save_calibration_result(name, threshold, p.speed, p.samples, p.sample_range)
+        self._save_calibration_result(p, threshold)
 
     def _move_to_calibration_position(self) -> None:
         """Move to the zero reference position for calibration."""
@@ -448,36 +456,24 @@ class TouchCalibrateMacro(Macro):
     ) -> None:
         """Log failure message with suggested next steps."""
         logger.info(
-            "Failed to find reliable threshold in range %d-%d.\n"
-            "Try increasing MAX:\n"
-            "CARTOGRAPHER_TOUCH_CALIBRATE START=%d MAX=%d",
+            "Failed to find reliable threshold in range %d-%d.\nTry MAX=%d with the same calibration settings.",
             threshold_start,
-            threshold_max,
             threshold_max,
             int(threshold_max * 1.5),
         )
 
-    def _save_calibration_result(
-        self,
-        name: str,
-        threshold: int,
-        speed: float,
-        samples: int,
-        sample_range: float,
-    ) -> None:
+    def _save_calibration_result(self, params: TouchCalibrateParams, threshold: int) -> None:
         """Save the calibration result and log success."""
-        logger.info(
-            "Calibration complete: threshold=%d, speed=%g",
-            threshold,
-            speed,
-        )
+        name = params.model.lower()
+        logger.info("Calibration complete: threshold=%d, speed=%g", threshold, params.speed)
         model = TouchModelConfiguration(
             name=name,
             threshold=threshold,
-            speed=speed,
+            speed=params.speed,
             z_offset=DEFAULT_Z_OFFSET,
-            samples=samples,
-            sample_range=sample_range,
+            samples=params.samples,
+            sample_range=params.sample_range,
+            hold_distance=params.hold_distance,
         )
         self._config.save_touch_model(model)
         self._probe.touch.load_model(name)
@@ -559,6 +555,7 @@ class CalibrationTouchMode(TouchMode):
         *,
         threshold: int,
         speed: float,
+        hold_distance: float,
     ) -> None:
         model = TouchModelConfiguration(
             name="calibration",
@@ -567,6 +564,7 @@ class CalibrationTouchMode(TouchMode):
             z_offset=0,
             samples=config.samples,
             sample_range=config.sample_range,
+            hold_distance=hold_distance,
         )
         super().__init__(
             mcu,

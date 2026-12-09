@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from cartographer.interfaces.configuration import TouchModelConfiguration
+from typing import TYPE_CHECKING
+
+from cartographer.adapters.klipper.configuration import KlipperConfiguration
+from cartographer.interfaces.configuration import TouchConfig, TouchModelConfiguration
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 
 class TestTouchModelFields:
@@ -15,3 +21,18 @@ class TestTouchModelFields:
         cfg = TouchModelConfiguration(name="custom", speed=3.0, z_offset=0.0, samples=7, sample_range=0.008)
         assert cfg.samples == 7
         assert abs(cfg.sample_range - 0.008) < 1e-9
+
+
+def test_save_touch_model_persists_hold_distance(mocker: MockerFixture) -> None:
+    configfile = mocker.Mock()
+    mcu = mocker.Mock()
+    mcu.get_mcu_version.return_value = "v6.4.0"
+    config = mocker.Mock(spec=KlipperConfiguration, _config=configfile, _mcu=mcu)
+    config.touch_model_prefix = "cartographer touch_model"
+    config.touch = TouchConfig()
+    model = TouchModelConfiguration(name="held", speed=2.0, z_offset=0.0, hold_distance=0.05)
+
+    KlipperConfiguration.save_touch_model(config, model)
+
+    configfile.set.assert_any_call("cartographer touch_model held", "hold_distance", 0.05)
+    assert config.touch.models["held"].hold_distance == 0.05

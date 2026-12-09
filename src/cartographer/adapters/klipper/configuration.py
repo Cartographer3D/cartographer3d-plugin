@@ -126,6 +126,7 @@ class KlipperConfiguration(Configuration):
         save(_key("z_offset"), round(config.z_offset, 3))
         save(_key("samples"), config.samples)
         save(_key("sample_range"), round(config.sample_range, 4))
+        save(_key("hold_distance"), config.hold_distance)
 
         # Version info fields are part of ModelVersionInfo, not individual option() fields
         sw_version = __version__

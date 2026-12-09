@@ -255,15 +255,6 @@ class TouchConfig:
     )
     retract_distance: float = option("Retract distance (in mm) between touch samples.", default=2.0, min=1.0)
     sample_range: float = option("Acceptable range (in mm) between touch samples.", default=0.010, min=0.001, max=0.015)
-    hold_distance: float = option(
-        "Distance in mm at the calibrated touch speed used to confirm contact."
-        " Larger values reject longer signal dips but allow more travel before stopping."
-        " 0 disables the hold. Requires compatible G431 firmware (v6.4.0 or later)."
-        " Recalibrate the touch model after changing this value.",
-        default=0.0,
-        min=0.0,
-        max=0.2,
-    )
     models: dict[str, TouchModelConfiguration] = field(default_factory=dict)  # provided via override
 
 
@@ -331,6 +322,7 @@ class TouchModelConfiguration:
     threshold: int = option(default=100)
     samples: int = option(default=3, min=3)
     sample_range: float = option(default=0.010, min=0.001, max=0.015)
+    hold_distance: float = option(default=0.0, min=0.0, max=0.2)
     version_info: ModelVersionInfo = option(
         default=ModelVersionInfo(),
         parse_fn=_parse_version_info,

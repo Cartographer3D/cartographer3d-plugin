@@ -26,6 +26,10 @@ class TouchModel:
         return self.config.speed
 
     @property
+    def hold_distance(self) -> float:
+        return self.config.hold_distance
+
+    @property
     def threshold(self) -> int:
         return self.config.threshold
 

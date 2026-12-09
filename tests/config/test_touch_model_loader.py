@@ -106,15 +106,17 @@ def test_missing_fields_inherit_non_default_globals() -> None:
     )
     assert result.samples == 7
     assert abs(result.sample_range - 0.008) < 1e-9
+    assert result.hold_distance == 0.0
 
 
 def test_explicit_model_fields_override_globals() -> None:
     """Explicit samples/sample_range in a model section win over the global config."""
     global_touch = _global_touch({"samples": 7, "sample_range": 0.008})
     result = parse_touch_model_with_defaults(
-        _model_section("override", {"samples": 5, "sample_range": 0.012}),
+        _model_section("override", {"samples": 5, "sample_range": 0.012, "hold_distance": "0.05"}),
         global_samples=global_touch.samples,
         global_sample_range=global_touch.sample_range,
     )
     assert result.samples == 5
     assert abs(result.sample_range - 0.012) < 1e-9
+    assert result.hold_distance == 0.05
