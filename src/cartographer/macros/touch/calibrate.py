@@ -250,7 +250,7 @@ class TouchCalibrateParams:
     speed: float = param("Probing speed", default=2.0, min=1, max=5)
     hold_distance: float = param(
         "Touch confirmation distance in mm at the calibration speed. Larger values allow more travel before stopping."
-        " 0 disables the hold. Requires compatible G431 firmware (v6.4.0 or later)."
+        " 0 disables the hold. Requires compatible firmware (v6.4.0 or later)."
         " Saved with the touch model.",
         default=0.0,
         min=0.0,

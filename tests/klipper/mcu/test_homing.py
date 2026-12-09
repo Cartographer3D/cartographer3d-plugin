@@ -79,7 +79,17 @@ def hold_mcu(homing_mcu: tuple[CartographerMcu, Mock, Mock]) -> tuple[Cartograph
     return mcu, platform, commands
 
 
-@pytest.mark.parametrize("version", ["v6.4.0", "6.4.0", "v6.4.1-0-g123abcd"])
+@pytest.mark.parametrize(
+    "version",
+    [
+        "v6.4.0",
+        "6.4.0",
+        "v6.4.1-0-g123abcd",
+        "Cartographer v4 6.4.0",
+        "Cartographer v4 6.4.0 Lite",
+        "Cartographer v2-v3 6.5.1",
+    ],
+)
 def test_supported_firmware_packs_hold_time(hold_mcu: tuple[CartographerMcu, Mock, Mock], version: str) -> None:
     mcu, platform, commands = hold_mcu
     platform.get_mcu_version.return_value = version
@@ -89,7 +99,10 @@ def test_supported_firmware_packs_hold_time(hold_mcu: tuple[CartographerMcu, Moc
     commands.send_home.assert_called_once_with(HomeCommand(3, MCU_trsync.REASON_ENDSTOP_HIT, 0, 1000, 0x1901))
 
 
-@pytest.mark.parametrize("version", ["v6.3.9", "v6.4.0-rc1", "unknown", None])
+@pytest.mark.parametrize(
+    "version",
+    ["v6.3.9", "v6.4.0-rc1", "unknown", None, "Cartographer v4 6.3.0", "CARTOGRAPHER v4 6.2.0", "Cartographer v4"],
+)
 def test_unrecognized_or_older_firmware_does_not_arm_touch_hold(
     hold_mcu: tuple[CartographerMcu, Mock, Mock], version: str | None
 ) -> None:
@@ -116,13 +129,23 @@ def test_firmware_without_clock_query_does_not_arm_touch_hold(hold_mcu: tuple[Ca
 
 def test_other_mcu_target_does_not_arm_touch_hold(hold_mcu: tuple[CartographerMcu, Mock, Mock]) -> None:
     mcu, platform, commands = hold_mcu
-    platform.get_constants.return_value = {"MCU": "stm32f042x6"}
+    platform.get_constants.return_value = {"MCU": "rp2040"}
 
-    with pytest.raises(RuntimeError, match="compatible G431 firmware"):
+    with pytest.raises(RuntimeError, match="hold_distance requires"):
         _ = mcu.start_homing_touch(1.0, 1000, hold_ms=25)
 
     commands.send_home.assert_not_called()
     platform.create_trigger_dispatch.return_value.start.assert_not_called()
+
+
+def test_v3_firmware_packs_hold_time(hold_mcu: tuple[CartographerMcu, Mock, Mock]) -> None:
+    mcu, platform, commands = hold_mcu
+    platform.get_mcu_version.return_value = "Cartographer v2-v3 6.4.0"
+    platform.get_constants.return_value = {"MCU": "stm32f042x6"}
+
+    _ = mcu.start_homing_touch(1.0, 1000, hold_ms=25)
+
+    commands.send_home.assert_called_once_with(HomeCommand(3, MCU_trsync.REASON_ENDSTOP_HIT, 0, 1000, 0x1901))
 
 
 def test_zero_hold_does_not_require_compatible_firmware(homing_mcu: tuple[CartographerMcu, Mock, Mock]) -> None:
