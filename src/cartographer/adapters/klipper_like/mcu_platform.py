@@ -175,7 +175,7 @@ class KlipperLikeMcuPlatform(ABC):
         except msgproto.error:
             return None
 
-    def get_constants(self) -> dict[str, float | int]:
+    def get_constants(self) -> dict[str, str | float | int]:
         return self._host_mcu.get_constants()
 
     def mcu_error(self, msg: str) -> Exception:
