@@ -4,6 +4,9 @@ import sys
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, Mock
 
+import msgproto
+import pytest
+
 # Stub Klipper modules not present in the test environment.
 for _name in ("mcu", "reactor", "configfile", "klippy", "toolhead", "stepper", "greenlet"):
     if _name not in sys.modules:
@@ -39,6 +42,25 @@ def _make_kalico_platform(mock_mcu: Mock, mocker: MockerFixture) -> KalicoMcuPla
 # ===========================================================================
 # KlipperMcuPlatform tests
 # ===========================================================================
+
+
+def test_optional_query_is_absent_on_older_firmware(mocker: MockerFixture) -> None:
+    mcu = mocker.Mock()
+    mcu.lookup_query_command.side_effect = msgproto.error("Unknown command")
+    platform = _make_klipper_platform(mcu, mocker)
+
+    result = platform.try_lookup_query_command("query", "reply", cq=object())
+
+    assert result is None
+
+
+def test_optional_query_does_not_hide_unexpected_errors(mocker: MockerFixture) -> None:
+    mcu = mocker.Mock()
+    mcu.lookup_query_command.side_effect = RuntimeError("Unexpected error")
+    platform = _make_klipper_platform(mcu, mocker)
+
+    with pytest.raises(RuntimeError, match="Unexpected error"):
+        _ = platform.try_lookup_query_command("query", "reply", cq=object())
 
 
 class TestKlipperMcuPlatformRegisterDataResponse:

@@ -177,6 +177,7 @@ def test_home_wait(mocker: MockerFixture, mcu: Mcu, probe: Probe) -> None:
     mcu.stop_homing = mocker.Mock(return_value=1.5)
 
     assert probe.touch.home_wait(home_end_time=1.0) == 1.5
+    mcu.stop_homing.assert_called_once_with(1.0, use_trigger_clock=True)
 
 
 def test_note_homing_complete_updates_last_homing_time(probe: Probe, toolhead: Toolhead) -> None:

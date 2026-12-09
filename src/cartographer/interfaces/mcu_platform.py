@@ -185,6 +185,10 @@ class McuPlatform(Protocol):
         """Look up a query command with expected response format."""
         ...
 
+    def try_lookup_query_command(self, cmd: str, response: str, *, cq: object) -> CommandQueryWrapper | None:
+        """Look up an optional firmware query and response in the MCU dictionary."""
+        ...
+
     def get_constants(self) -> dict[str, float | int]:
         """Return firmware constants dict."""
         ...

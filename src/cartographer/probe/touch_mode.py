@@ -340,7 +340,7 @@ class TouchMode(TouchModelSelectorMixin, ProbeMode, Endstop):
 
     @override
     def home_wait(self, home_end_time: float) -> float:
-        return self._mcu.stop_homing(home_end_time)
+        return self._mcu.stop_homing(home_end_time, use_trigger_clock=True)
 
     @override
     def query_is_triggered(self, print_time: float) -> bool:
