@@ -8,6 +8,8 @@ from unittest.mock import Mock
 if "mcu" not in sys.modules:
     sys.modules["mcu"] = Mock()
 
+import pytest
+
 from cartographer.mcu.commands import (
     CartographerCommands,
     HomeCommand,
@@ -63,3 +65,32 @@ class TestSendCommands:
         commands, wrapper = _make_commands(mocker)
         commands.send_stop_home()
         wrapper.send.assert_called_once_with()
+
+
+@pytest.mark.parametrize(("triggered", "expected"), [(1, 1234), (0, None)])
+def test_query_trigger_clock(mocker: MockerFixture, triggered: int, expected: int | None) -> None:
+    platform = mocker.Mock()
+    query = platform.try_lookup_query_command.return_value
+    query.send.return_value = {"triggered": triggered, "trigger_clock": 1234}
+    commands = CartographerCommands(platform)
+    commands.initialize()
+
+    clock = commands.query_trigger_clock()
+
+    assert clock == expected
+    platform.try_lookup_query_command.assert_called_once_with(
+        "cartographer_query_home",
+        "cartographer_home_state triggered=%c trigger_clock=%u",
+        cq=platform.alloc_command_queue.return_value,
+    )
+
+
+def test_missing_home_query_returns_no_clock(mocker: MockerFixture) -> None:
+    platform = mocker.Mock()
+    platform.try_lookup_query_command.return_value = None
+    commands = CartographerCommands(platform)
+    commands.initialize()
+
+    clock = commands.query_trigger_clock()
+
+    assert clock is None

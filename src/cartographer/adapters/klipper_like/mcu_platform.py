@@ -5,6 +5,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 
 import mcu as _mcu_module
+import msgproto
 
 from cartographer.interfaces.printer import Position
 
@@ -167,6 +168,12 @@ class KlipperLikeMcuPlatform(ABC):
 
     def lookup_query_command(self, cmd: str, response: str, *, cq: object) -> CommandQueryWrapper:
         return self._host_mcu.lookup_query_command(cmd, response, cq=cq)  # cq is opaque; came from alloc_command_queue
+
+    def try_lookup_query_command(self, cmd: str, response: str, *, cq: object) -> CommandQueryWrapper | None:
+        try:
+            return self.lookup_query_command(cmd, response, cq=cq)
+        except msgproto.error:
+            return None
 
     def get_constants(self) -> dict[str, float | int]:
         return self._host_mcu.get_constants()

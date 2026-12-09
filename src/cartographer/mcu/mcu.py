@@ -165,7 +165,7 @@ class CartographerMcu(Mcu, CartographerStreamMcu):
         return completion
 
     @override
-    def stop_homing(self, home_end_time: float) -> float:
+    def stop_homing(self, home_end_time: float, *, use_trigger_clock: bool = False) -> float:
         self.dispatch.wait_end(home_end_time)
         self.commands.send_stop_home()
         result = self.dispatch.stop()
@@ -175,7 +175,10 @@ class CartographerMcu(Mcu, CartographerStreamMcu):
         if result != MCU_trsync.REASON_ENDSTOP_HIT:
             return 0.0
 
-        # TODO: Use a query state command for actual end time
+        if use_trigger_clock:
+            trigger_clock = self.commands.query_trigger_clock()
+            if trigger_clock is not None:
+                return self._platform.clock_to_print_time(self._platform.clock32_to_clock64(trigger_clock))
         return home_end_time
 
     @override

@@ -8,9 +8,12 @@ _extras_mock = Mock()
 _extras_mock.manual_probe = Mock(spec=[])  # Empty spec so hasattr(manual_probe, "ProbeResult") is False
 for _name, _mock in (
     ("mcu", _mcu_mock),
+    ("msgproto", Mock(error=type("error", (Exception,), {}))),
     ("gcode", Mock()),
+    ("greenlet", Mock()),
     ("pins", Mock()),
     ("extras", _extras_mock),
     ("extras.manual_probe", _extras_mock.manual_probe),
+    ("extras.thermistor", _extras_mock.thermistor),
 ):
     sys.modules[_name] = _mock
