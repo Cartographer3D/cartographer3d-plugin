@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     from configfile import ConfigWrapper
 
 
+MAX_TOUCH_HOLD_DISTANCE = 0.1  # mm
+
+
 class MeshDirection(str, Enum):
     X = "x"
     Y = "y"
@@ -322,6 +325,7 @@ class TouchModelConfiguration:
     threshold: int = option(default=100)
     samples: int = option(default=3, min=3)
     sample_range: float = option(default=0.010, min=0.001, max=0.015)
+    hold_distance: float = option(default=0.0, min=0.0, max=MAX_TOUCH_HOLD_DISTANCE)
     version_info: ModelVersionInfo = option(
         default=ModelVersionInfo(),
         parse_fn=_parse_version_info,

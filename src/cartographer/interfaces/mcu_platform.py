@@ -189,7 +189,7 @@ class McuPlatform(Protocol):
         """Look up an optional firmware query and response in the MCU dictionary."""
         ...
 
-    def get_constants(self) -> dict[str, float | int]:
+    def get_constants(self) -> dict[str, str | float | int]:
         """Return firmware constants dict."""
         ...
 

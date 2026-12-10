@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import asdict
 from typing import TYPE_CHECKING, TypedDict, final
 
@@ -81,6 +82,7 @@ class CartographerMcu(Mcu, CartographerStreamMcu):
     ) -> None:
         self._platform: McuPlatform = platform
         self._sensor_ready: bool = False
+        self._touch_hold_active = False
         self._reconnect_callbacks: list[Callable[[], None]] = []
         reactor: Reactor = platform.get_reactor()
         self._stream: CartographerStream[Sample] = CartographerStream[Sample](self, reactor)
@@ -145,10 +147,29 @@ class CartographerMcu(Mcu, CartographerStreamMcu):
                 trigger_method=TriggerMethod.SCAN,
             )
         )
+        self._touch_hold_active = False
         return completion
 
+    def _supports_touch_hold(self) -> bool:
+        # The tag or git-describe version may be part of a label like "Cartographer v4 6.4.0 Lite".
+        for token in (self.get_mcu_version() or "").split():
+            version = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-\d+-g[0-9a-f]+)?", token)
+            if version is not None:
+                return (
+                    tuple(map(int, version.groups())) >= (6, 4, 0)
+                    and self._platform.get_constants().get("MCU") in ("stm32g431xx", "stm32f042x6")
+                    and self.commands.supports_trigger_clock
+                )
+        return False
+
     @override
-    def start_homing_touch(self, print_time: float, threshold: int) -> ReactorCompletion:
+    def start_homing_touch(self, print_time: float, threshold: int, *, hold_ms: int = 0) -> ReactorCompletion:
+        if not 0 <= hold_ms <= 0xFFFFFF:
+            msg = "Touch hold time does not fit in trigger_method"
+            raise RuntimeError(msg)
+        if hold_ms and not self._supports_touch_hold():
+            msg = "hold_distance requires compatible firmware (v6.4.0 or later) with trigger clock reporting"
+            raise RuntimeError(msg)
         self._ensure_sensor_ready()
 
         completion = self.dispatch.start(print_time)
@@ -159,13 +180,16 @@ class CartographerMcu(Mcu, CartographerStreamMcu):
                 trigger_reason=MCU_trsync.REASON_ENDSTOP_HIT,
                 trigger_invert=0,
                 threshold=threshold,
-                trigger_method=TriggerMethod.TOUCH,
+                trigger_method=TriggerMethod.TOUCH | (hold_ms << 8),
             )
         )
+        self._touch_hold_active = hold_ms != 0
         return completion
 
     @override
     def stop_homing(self, home_end_time: float, *, use_trigger_clock: bool = False) -> float:
+        hold_active = self._touch_hold_active
+        self._touch_hold_active = False
         self.dispatch.wait_end(home_end_time)
         self.commands.send_stop_home()
         result = self.dispatch.stop()
@@ -175,10 +199,13 @@ class CartographerMcu(Mcu, CartographerStreamMcu):
         if result != MCU_trsync.REASON_ENDSTOP_HIT:
             return 0.0
 
-        if use_trigger_clock:
+        if use_trigger_clock or hold_active:
             trigger_clock = self.commands.query_trigger_clock()
             if trigger_clock is not None:
                 return self._platform.clock_to_print_time(self._platform.clock32_to_clock64(trigger_clock))
+            if hold_active:
+                msg = "Touch hold triggered, but the MCU did not report the trigger clock"
+                raise RuntimeError(msg)
         return home_end_time
 
     @override

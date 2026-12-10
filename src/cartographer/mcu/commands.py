@@ -22,7 +22,7 @@ class HomeCommand(NamedTuple):
     trigger_reason: int
     trigger_invert: int
     threshold: int
-    trigger_method: TriggerMethod
+    trigger_method: int  # Method in the low byte; touch hold in milliseconds above it.
 
 
 class ThresholdCommand(NamedTuple):
@@ -86,6 +86,10 @@ class CartographerCommands:
         cmd = self._ensure_initialized(self._stop_home_command, "stop home command")
         logger.debug("Sending stop home command")
         cmd.send()
+
+    @property
+    def supports_trigger_clock(self) -> bool:
+        return self._query_home_command is not None
 
     def query_trigger_clock(self) -> int | None:
         """Return the latched 32-bit MCU tick count when the last home triggered."""

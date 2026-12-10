@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -178,6 +179,36 @@ def test_home_wait(mocker: MockerFixture, mcu: Mcu, probe: Probe) -> None:
 
     assert probe.touch.home_wait(home_end_time=1.0) == 1.5
     mcu.stop_homing.assert_called_once_with(1.0, use_trigger_clock=True)
+
+
+@pytest.mark.parametrize(
+    ("hold_distance", "hold_ms"),
+    [(0.0, 0), (0.06, 20)],
+    ids=["disabled", "20ms-at-model-speed"],
+)
+def test_home_start_uses_hold_time_at_model_speed(
+    mocker: MockerFixture, config: Configuration, mcu: Mcu, probe: Probe, hold_distance: float, hold_ms: int
+) -> None:
+    config.save_touch_model(replace(config.touch.models["test_touch"], hold_distance=hold_distance))
+    probe.touch.load_model("test_touch")
+    mcu.start_homing_touch = mocker.Mock()
+
+    _ = probe.touch.home_start(print_time=1.0)
+
+    mcu.start_homing_touch.assert_called_once_with(1.0, 1000, hold_ms=hold_ms)
+
+
+def test_sub_millisecond_hold_is_not_silently_disabled(
+    mocker: MockerFixture, config: Configuration, mcu: Mcu, probe: Probe
+) -> None:
+    config.save_touch_model(replace(config.touch.models["test_touch"], hold_distance=0.001))
+    probe.touch.load_model("test_touch")
+    mcu.start_homing_touch = mocker.Mock()
+
+    with pytest.raises(RuntimeError, match="at least 1 ms"):
+        _ = probe.touch.home_start(print_time=1.0)
+
+    mcu.start_homing_touch.assert_not_called()
 
 
 def test_note_homing_complete_updates_last_homing_time(probe: Probe, toolhead: Toolhead) -> None:

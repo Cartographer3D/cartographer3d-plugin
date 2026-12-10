@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
     from cartographer.interfaces.configuration import Configuration
     from cartographer.interfaces.multiprocessing import TaskExecutor
-    from cartographer.interfaces.printer import MacroParams, Mcu, Toolhead
+    from cartographer.interfaces.printer import Endstop, MacroParams, Mcu, Toolhead
     from cartographer.probe.probe import Probe
 
 # --- Fake probe for testing ---
@@ -91,6 +91,33 @@ def test_calibration_hardware_loops_preserve_command(
     assert all(call.kwargs["gcmd"] is params for call in toolhead.z_probing_move.call_args_list)
     assert accel.call_count == 114
     assert all(call.kwargs["gcmd"] is params for call in accel.call_args_list)
+
+
+def test_calibration_uses_and_saves_hold_distance(
+    mocker: MockerFixture,
+    probe: Probe,
+    mcu: Mcu,
+    toolhead: Toolhead,
+    config: Configuration,
+    task_executor: TaskExecutor,
+) -> None:
+    params = MockParams()
+    params.params = {"MODEL": "hold-test", "HOLD_DISTANCE": "0.05", "SPEED": "2"}
+    mcu.start_homing_touch = mocker.Mock()
+
+    def probe_move(endstop: Endstop, **_kwargs: object) -> float:
+        _ = endstop.home_start(1.0)
+        return 0.5
+
+    toolhead.z_probing_move = mocker.Mock(side_effect=probe_move)
+    macro = TouchCalibrateMacro(probe, mcu, toolhead, config, task_executor)
+
+    macro.run(params)
+
+    mcu.start_homing_touch.assert_called()
+    assert all(call.kwargs["hold_ms"] == 25 for call in mcu.start_homing_touch.call_args_list)
+    assert config.touch.models["hold-test"].hold_distance == 0.05
+    assert probe.touch.get_model().hold_distance == 0.05
 
 
 # --- Data classes ---
@@ -367,6 +394,16 @@ class TestCalculateStep:
 
 
 class TestTouchCalibrateParams:
+    def test_hold_distance_bounds_are_passed_to_parameter_reader(self, mocker: MockerFixture) -> None:
+        params = MockParams()
+        params.params["HOLD_DISTANCE"] = "0.1"
+        get_float = mocker.spy(params, "get_float")
+
+        result = parse(TouchCalibrateParams, params, samples=3, sample_range=0.010, max_verify_range=0.020)
+
+        assert result.hold_distance == 0.1
+        get_float.assert_any_call("HOLD_DISTANCE", default=0.0, minval=0.0, maxval=0.1)
+
     def test_fractional_speed_parsed_and_retained(self):
         """CARTOGRAPHER_TOUCH_CALIBRATE SPEED=1.5 must parse to 1.5, not truncated."""
         mock = MockParams()
