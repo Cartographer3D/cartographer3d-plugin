@@ -394,6 +394,16 @@ class TestCalculateStep:
 
 
 class TestTouchCalibrateParams:
+    def test_hold_distance_bounds_are_passed_to_parameter_reader(self, mocker: MockerFixture) -> None:
+        params = MockParams()
+        params.params["HOLD_DISTANCE"] = "0.1"
+        get_float = mocker.spy(params, "get_float")
+
+        result = parse(TouchCalibrateParams, params, samples=3, sample_range=0.010, max_verify_range=0.020)
+
+        assert result.hold_distance == 0.1
+        get_float.assert_any_call("HOLD_DISTANCE", default=0.0, minval=0.0, maxval=0.1)
+
     def test_fractional_speed_parsed_and_retained(self):
         """CARTOGRAPHER_TOUCH_CALIBRATE SPEED=1.5 must parse to 1.5, not truncated."""
         mock = MockParams()

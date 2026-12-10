@@ -10,6 +10,7 @@ from cartographer.interfaces.configuration import TouchConfig
 
 if TYPE_CHECKING:
     from configfile import ConfigWrapper
+    from pytest_mock import MockerFixture
 
 
 class _FakeSection:
@@ -113,10 +114,19 @@ def test_explicit_model_fields_override_globals() -> None:
     """Explicit samples/sample_range in a model section win over the global config."""
     global_touch = _global_touch({"samples": 7, "sample_range": 0.008})
     result = parse_touch_model_with_defaults(
-        _model_section("override", {"samples": 5, "sample_range": 0.012, "hold_distance": "0.05"}),
+        _model_section("override", {"samples": 5, "sample_range": 0.012}),
         global_samples=global_touch.samples,
         global_sample_range=global_touch.sample_range,
     )
     assert result.samples == 5
     assert abs(result.sample_range - 0.012) < 1e-9
-    assert result.hold_distance == 0.05
+
+
+def test_hold_distance_bounds_are_passed_to_config_reader(mocker: MockerFixture) -> None:
+    section = _model_section("held", {"hold_distance": "0.1"})
+    getfloat = mocker.spy(section, "getfloat")
+
+    result = parse_touch_model_with_defaults(section, global_samples=3, global_sample_range=0.010)
+
+    assert result.hold_distance == 0.1
+    getfloat.assert_any_call("hold_distance", default=0.0, minval=0.0, maxval=0.1)

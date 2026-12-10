@@ -9,6 +9,7 @@ import numpy as np
 from typing_extensions import Protocol, override, runtime_checkable
 
 from cartographer.interfaces.configuration import (
+    MAX_TOUCH_HOLD_DISTANCE,
     Configuration,
     TouchConfig,
     TouchModelConfiguration,
@@ -250,11 +251,11 @@ class TouchCalibrateParams:
     speed: float = param("Probing speed", default=2.0, min=1, max=5)
     hold_distance: float = param(
         "Touch confirmation distance in mm at the calibration speed. Larger values allow more travel before stopping."
-        " 0 disables the hold. Requires compatible G431 firmware (v6.4.0 or later)."
+        " 0 disables the hold. Requires compatible firmware (v6.4.0 or later)."
         " Saved with the touch model.",
         default=0.0,
         min=0.0,
-        max=0.2,
+        max=MAX_TOUCH_HOLD_DISTANCE,
     )
     threshold_start: int = param("Starting threshold", default=500, min=100, key="START")
     threshold_max: int = param("Maximum threshold", default=5000, min=100, key="MAX")

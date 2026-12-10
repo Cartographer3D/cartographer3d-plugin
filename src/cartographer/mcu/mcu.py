@@ -151,14 +151,16 @@ class CartographerMcu(Mcu, CartographerStreamMcu):
         return completion
 
     def _supports_touch_hold(self) -> bool:
-        # Release builds may use the tag alone or the firmware's git-describe form.
-        version = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-\d+-g[0-9a-f]+)?", self.get_mcu_version() or "")
-        return (
-            version is not None
-            and tuple(map(int, version.groups())) >= (6, 4, 0)
-            and self._platform.get_constants().get("MCU") == "stm32g431xx"
-            and self.commands.supports_trigger_clock
-        )
+        # The tag or git-describe version may be part of a label like "Cartographer v4 6.4.0 Lite".
+        for token in (self.get_mcu_version() or "").split():
+            version = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-\d+-g[0-9a-f]+)?", token)
+            if version is not None:
+                return (
+                    tuple(map(int, version.groups())) >= (6, 4, 0)
+                    and self._platform.get_constants().get("MCU") in ("stm32g431xx", "stm32f042x6")
+                    and self.commands.supports_trigger_clock
+                )
+        return False
 
     @override
     def start_homing_touch(self, print_time: float, threshold: int, *, hold_ms: int = 0) -> ReactorCompletion:
@@ -166,7 +168,7 @@ class CartographerMcu(Mcu, CartographerStreamMcu):
             msg = "Touch hold time does not fit in trigger_method"
             raise RuntimeError(msg)
         if hold_ms and not self._supports_touch_hold():
-            msg = "hold_distance requires compatible G431 firmware (v6.4.0 or later) with trigger clock reporting"
+            msg = "hold_distance requires compatible firmware (v6.4.0 or later) with trigger clock reporting"
             raise RuntimeError(msg)
         self._ensure_sensor_ready()
 
